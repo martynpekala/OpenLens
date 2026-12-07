@@ -186,8 +186,14 @@ nonisolated struct SessionContextEntry: Decodable, Identifiable, Sendable {
             case "interrupted": title = "Execution interrupted"
             default: title = "Execution ended"
             }
-            summary = ""
-            fullDetails = ""
+            // The server explains a failed turn (e.g. a provider usage limit and
+            // when it resets) in a structured error; surface it instead of a bare row.
+            let error = (try? values.decode(OCAPIError.self, forKey: .error))?.message?.nilIfBlank ?? ""
+            let errorObject = object(.error)
+            let httpStatus = (errorObject["status"] as? Int).map { "HTTP status: \($0)" } ?? ""
+            let body = ((errorObject["response"] as? [String: Any])?["body"] as? String)?.nilIfBlank
+            summary = StreamDisplayValue.preview(error, maximumBytes: 512)
+            fullDetails = joined([error, httpStatus, body.map { "Response:\n\($0)" } ?? ""])
         }
         if fullDetails.count > Self.maximumDetailCharacters {
             let notice = "\n\n" + joined(["Preview shortened.", outputWasTruncated ? "Output truncated." : ""])
