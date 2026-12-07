@@ -151,8 +151,6 @@ struct ConnectedRootView: View {
                 onDelete: handleDeletedSession,
                 newSessionModel: { await chatClient.newSessionModelPreference() }
             )
-        case .micro:
-            MicroRootView(chatClient: chatClient)
         case .review:
             ReviewRootView(chatClient: chatClient)
         case .workspace:
@@ -241,10 +239,6 @@ private struct ConnectedSidebarLayout: View {
                 .navigationDestination(for: RouterDestination.self) { destination in
                     ConnectedDestinationView(chatClient: chatClient, destination: destination)
                 }
-            }
-        case .micro:
-            sidebarNavigationStack(for: .micro) {
-                MicroRootView(chatClient: chatClient)
             }
         case .review:
             sidebarNavigationStack(for: .review) {
