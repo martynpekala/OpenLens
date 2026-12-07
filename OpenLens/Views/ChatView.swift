@@ -26,6 +26,7 @@ struct ChatView: View {
     @Environment(\.chatEasterEgg) private var chatEasterEgg
     @Environment(AppRouter.self) private var router: AppRouter?
     @AppStorage(FeatureFlags.debugFeaturesKey) private var debugFeaturesEnabled: Bool = FeatureFlags.debugFeaturesDefault
+    @AppStorage(AppPreferenceKeys.chatTextScale) private var chatTextScale = ChatTextScale.defaultValue
 
     @State private var showModelPicker = false
     @State private var showContextStatus = false
@@ -96,6 +97,7 @@ struct ChatView: View {
             .environment(\.chatSkillIDs, availableSkills.map(\.id))
             .environment(\.chatSessionDirectory, chatClient.sessionDirectory)
             .environment(\.openChildSession, openChildSessionAction)
+            .environment(\.chatTextScale, ChatTextScale.clamped(chatTextScale))
 
             if let error = chatClient.presentedError {
                 HStack(spacing: 8) {
