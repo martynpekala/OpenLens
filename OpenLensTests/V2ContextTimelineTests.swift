@@ -162,6 +162,23 @@ struct V2ContextTimelineTests {
         #expect(chat.contextEntries[0].details == "Partial summary\n\nRecent context:\nCurrent task")
         #expect(chat.contextEntries[1].details == "Provider offline")
         #expect(chat.timelineItems(showsThinking: false).count == 6)
+        #expect(chat.contextEntries[3].summary.isEmpty)
+        #expect(chat.contextEntries[3].details.isEmpty)
+    }
+
+    @Test func aFailedExecutionShowsTheServerErrorMessage() async throws {
+        let transport = ContextTimelineTransport()
+        await transport.setHistory(#"""
+        {"data":[
+          {"id":"msg_fail_idle","type":"idle","outcome":"failed","error":{"type":"provider","message":"You've used today's free messages. They reset at 12:00 AM.","status":429,"response":{"body":"{\"error\":\"rate_limited\"}"}}}
+        ],"cursor":{"next":null}}
+        """#)
+        let chat = try await makeChat(transport)
+        #expect(await chat.loadMessages())
+        let entry = try #require(chat.contextEntries.first)
+        #expect(entry.title == "Execution failed")
+        #expect(entry.summary == "You've used today's free messages. They reset at 12:00 AM.")
+        #expect(entry.details == "You've used today's free messages. They reset at 12:00 AM.\n\nHTTP status: 429\n\nResponse:\n{\"error\":\"rate_limited\"}")
     }
 
     @Test func anUnloadedSessionCannotInstallADelayedContextSnapshot() async throws {
