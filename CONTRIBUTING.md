@@ -37,7 +37,7 @@ Run the main app tests from the repository root using Python 3, XcodeGen, and th
 ./scripts/test-ios.sh
 ```
 
-The script generates the project, builds for testing, and runs the full suite on the local `iPhone 18 Pro` (`F323E9E4-4B39-4EB6-A42B-AB9E203A3E9A`). To use another installed simulator, pass `--simulator <UDID>` from `xcrun simctl list devices`.
+The script generates the project, builds for testing, and runs the full suite on the local `iPhone 18 Pro` (`3FF30CD5-BEE0-46D5-BAB0-D9175B154824`). To use another installed simulator, pass `--simulator <UDID>` from `xcrun simctl list devices`.
 
 For focused iteration:
 

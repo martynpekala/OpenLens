@@ -19,7 +19,7 @@ import uuid
 
 
 ROOT = Path(__file__).resolve().parent.parent
-DEFAULT_SIMULATOR = "F323E9E4-4B39-4EB6-A42B-AB9E203A3E9A"
+DEFAULT_SIMULATOR = "3FF30CD5-BEE0-46D5-BAB0-D9175B154824"
 LAUNCH_FAILURE = "Simulator device failed to launch "
 TEST_STARTED = re.compile(r"Test run started\.|Test Suite .+ started at|◇ (?:Test|Suite) ")
 
