@@ -36,6 +36,7 @@ struct MarkdownContentView: View {
 
     /// Number of blocks currently visible (nil = show all).
     @State private var visibleBlockCount: Int?
+    @Environment(\.chatTextScale) private var textScale
 
     // Global parse cache — avoids re-parsing the same (finished) message text on every
     // SwiftUI re-render of the parent. NSCache evicts under memory pressure automatically.
@@ -475,7 +476,7 @@ struct MarkdownContentView: View {
 
         case .heading(let level, let text):
             Text(text)
-                .font(usesRetroTypography ? RetroChatStyle.headerFont : .system(size: headingSize(level), weight: .bold))
+                .font(usesRetroTypography ? RetroChatStyle.headerFont : .system(size: headingSize(level) * textScale, weight: .bold))
                 .foregroundStyle(foregroundColor)
 
         case .unorderedList(let fragments),
@@ -507,6 +508,7 @@ struct MarkdownContentView: View {
 /// Renders an already-prepared inline Markdown fragment. Parsing remains on
 /// `MarkdownContentView.parserQueue`; this view only selects the prepared text.
 private struct MarkdownInlineText: View {
+    @Environment(\.chatTextScale) private var textScale
     let attributed: AttributedString?
     let fallback: String
     let foregroundColor: Color
@@ -520,7 +522,7 @@ private struct MarkdownInlineText: View {
                 Text(fallback)
             }
         }
-        .font(usesRetroTypography ? RetroChatStyle.bodyFont : .system(size: 17))
+        .font(usesRetroTypography ? RetroChatStyle.bodyFont : .system(size: 17 * textScale))
         .foregroundStyle(foregroundColor)
     }
 }
@@ -529,6 +531,7 @@ private struct MarkdownInlineText: View {
 /// a bounded prefix, and add fragments with stable identities when the person
 /// explicitly asks to see more.
 private struct MarkdownListBlockView: View {
+    @Environment(\.chatTextScale) private var textScale
     private static let initialFragmentLimit = 12
     private static let expandStep = 20
 
@@ -551,7 +554,7 @@ private struct MarkdownListBlockView: View {
             ForEach(fragments.prefix(shownFragmentCount)) { fragment in
                 HStack(alignment: .top, spacing: 6) {
                     Text(fragment.marker ?? "")
-                        .font(usesRetroTypography ? RetroChatStyle.bodyFont : .system(size: 17))
+                        .font(usesRetroTypography ? RetroChatStyle.bodyFont : .system(size: 17 * textScale))
                         .foregroundStyle(.secondary)
                         .frame(width: 20, alignment: .trailing)
 
@@ -642,6 +645,7 @@ private struct MarkdownBlockquoteView: View {
 /// It reveals the code in stable, newline-preserving chunks and only joins them
 /// if the person explicitly chooses Copy Code.
 private struct MarkdownCodeBlockView: View {
+    @Environment(\.chatTextScale) private var textScale
     private static let initialChunkLimit = 8
     private static let expandStep = 12
 
@@ -674,7 +678,7 @@ private struct MarkdownCodeBlockView: View {
                 VStack(alignment: .leading, spacing: 0) {
                     ForEach(Array(chunks.prefix(shownChunkCount).enumerated()), id: \.offset) { _, chunk in
                         Text(chunk)
-                            .font(.system(size: 13, design: .monospaced))
+                            .font(.system(size: 13 * textScale, design: .monospaced))
                             .foregroundStyle(foregroundColor)
                             .fixedSize(horizontal: true, vertical: true)
                     }
@@ -722,6 +726,7 @@ struct DeferredMarkdownTextView: View {
 
     @State private var prepared: MarkdownContentView.Prepared?
     @State private var requestID = UUID()
+    @Environment(\.chatTextScale) private var textScale
 
     init(text: String, foregroundColor: Color, usesRetroTypography: Bool) {
         self.text = text
@@ -766,7 +771,7 @@ struct DeferredMarkdownTextView: View {
             // Match MarkdownInlineText so short replies keep their height
             // when the parsed document replaces this preview.
             Text(fallbackPreview)
-                .font(usesRetroTypography ? RetroChatStyle.bodyFont : .system(size: 17))
+                .font(usesRetroTypography ? RetroChatStyle.bodyFont : .system(size: 17 * textScale))
                 .foregroundStyle(foregroundColor)
 
             if fallbackIsTruncated {

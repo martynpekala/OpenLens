@@ -9,6 +9,8 @@ enum AppText {
     static let approve = "Approve"
     static let appearance = "Appearance"
     static let appearanceSubtitle = "Choose the app look"
+    static let settingsChatTextSize = "Chat Text Size"
+    static let settingsChatTextSizePreview = "Messages in chat will appear at this size."
     static let autoReconnect = "Auto-reconnect"
     static let autoReconnectErrorBody = "The server may be offline or unreachable.\nCheck that OpenCode is running and your network or remote tunnel is available."
     static let autoReconnectErrorTitle = "Could not reach the saved server"
