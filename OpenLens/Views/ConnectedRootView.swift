@@ -177,16 +177,28 @@ private struct ConnectedSidebarLayout: View {
     let initialSessions: SessionsListView.InitialState
 
     @Environment(AppRouter.self) private var router
+    @State private var isSidebarCollapsed = false
+
+    private var showsSidebar: Bool {
+        shouldShowConnectedRootSidebar(
+            isCollapsed: isSidebarCollapsed,
+            selectedTab: router.selectedTab,
+            chatPath: router.chatPath
+        )
+    }
 
     var body: some View {
         HStack(spacing: 0) {
-            sidebar
-                .frame(width: 320)
+            if showsSidebar {
+                sidebar
+                    .frame(width: 320)
+                    .transition(.move(edge: .leading))
 
-            Rectangle()
-                .fill(Color.appSeparator)
-                .frame(width: 1)
-                .ignoresSafeArea()
+                Rectangle()
+                    .fill(Color.appSeparator)
+                    .frame(width: 1)
+                    .ignoresSafeArea()
+            }
 
             detail
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -234,6 +246,11 @@ private struct ConnectedSidebarLayout: View {
                     if case .chatSession(let session) = router.chatPath.first {
                         SessionChatDestinationView(chatClient: chatClient, session: session)
                             .id(session.id)
+                            .toolbar {
+                                ToolbarItem(placement: .topBarLeading) {
+                                    sidebarToggleButton
+                                }
+                            }
                     } else {
                         ChatDetailPlaceholderView()
                     }
@@ -258,6 +275,19 @@ private struct ConnectedSidebarLayout: View {
             sidebarNavigationStack(for: .settings) {
                 SettingsView()
             }
+        }
+    }
+
+    private var sidebarToggleButton: some View {
+        Button {
+            withAnimation(.snappy) {
+                isSidebarCollapsed.toggle()
+            }
+        } label: {
+            Label(
+                showsSidebar ? AppText.hideSidebar : AppText.showSidebar,
+                systemImage: "sidebar.leading"
+            )
         }
     }
 
@@ -295,6 +325,17 @@ private struct ConnectedSidebarLayout: View {
         router.clearChatSession(ifMatching: session.id)
         chatClient.unloadSession(ifMatching: session.id)
     }
+}
+
+/// The sidebar can be collapsed only while a chat session fills the detail pane;
+/// every other detail has no toggle, so the sidebar stays reachable there.
+func shouldShowConnectedRootSidebar(
+    isCollapsed: Bool,
+    selectedTab: AppTab,
+    chatPath: [RouterDestination]
+) -> Bool {
+    guard isCollapsed, selectedTab == .chat, case .chatSession = chatPath.first else { return true }
+    return false
 }
 
 /// In the sidebar layout the selected chat is the detail root, so the detail stack holds only what was pushed after it.

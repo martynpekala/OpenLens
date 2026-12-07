@@ -88,4 +88,26 @@ struct ConnectedRootTabBarVisibilityTests {
         #expect(!shouldUseConnectedRootSidebarLayout(horizontalSizeClass: .compact))
         #expect(!shouldUseConnectedRootSidebarLayout(horizontalSizeClass: nil))
     }
+
+    @Test func collapsingHidesSidebarWhileChatSessionIsOpen() {
+        #expect(!shouldShowConnectedRootSidebar(
+            isCollapsed: true,
+            selectedTab: .chat,
+            chatPath: [.chatSession(session: session)]
+        ))
+        #expect(shouldShowConnectedRootSidebar(
+            isCollapsed: false,
+            selectedTab: .chat,
+            chatPath: [.chatSession(session: session)]
+        ))
+    }
+
+    @Test func collapsedSidebarReturnsWithoutAnOpenChatSession() {
+        #expect(shouldShowConnectedRootSidebar(isCollapsed: true, selectedTab: .chat, chatPath: []))
+        #expect(shouldShowConnectedRootSidebar(
+            isCollapsed: true,
+            selectedTab: .settings,
+            chatPath: [.chatSession(session: session)]
+        ))
+    }
 }

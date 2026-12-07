@@ -328,6 +328,8 @@ enum AppText {
     static let serverCheckYes = "Yes, it's running"
     static let serverCheckYesSubtitle = "Choose how to connect"
     static let sessions = "Sessions"
+    static let hideSidebar = "Hide Sidebar"
+    static let showSidebar = "Show Sidebar"
     static let sessionsLoadErrorTitle = "Couldn't Load Sessions"
     static let selectSessionSubtitle = "Choose a session from the sidebar to open its conversation."
     static let selectSessionTitle = "Select a Session"
