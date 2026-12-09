@@ -951,6 +951,8 @@ final class ChatClient: SSEEventHandlerDelegate {
     @ObservationIgnored private let questionService: QuestionService?
     @ObservationIgnored private let connection: ConnectionManager?
     @ObservationIgnored private let savedConnectionsStore: SavedConnectionsStore?
+    /// Background jobs, refreshed from job events and stream reconnects.
+    @ObservationIgnored var backgroundJobs: BackgroundJobsService?
     @ObservationIgnored private let recordedReplayStore: RecordedReplayStore?
 
     var isRecordedReplayMode: Bool { recordedReplay != nil }
@@ -4607,12 +4609,17 @@ final class ChatClient: SSEEventHandlerDelegate {
         }
         sseClient.onSynchronizationGap = { [weak self] _ in
             self?.synchronizeCurrentSessionFromServer()
+            self?.refreshBackgroundJobs()
         }
     }
 
     /// Routes one event from the session stream. Reconcile and inbox-change
     /// events trigger authoritative reads for the open session only.
     func receiveStreamEvent(_ inboundEvent: SSEInboundEvent) {
+        if case .raw(let event) = inboundEvent, event.type == "experimental.job.updated" {
+            refreshBackgroundJobs()
+            return
+        }
         if usesV2SessionAPI, case .cold(.sessionUpdated(let update), _) = inboundEvent,
            let update, update.sessionID == currentSession?.id,
            let directory = update.update?.directory, directory != currentSession?.directory {
@@ -4646,6 +4653,11 @@ final class ChatClient: SSEEventHandlerDelegate {
            let update, update.sessionID == currentSession?.id, update.refreshesTranscript {
             synchronizeCurrentSessionFromServer()
         }
+    }
+
+    private func refreshBackgroundJobs() {
+        guard let backgroundJobs else { return }
+        Task { await backgroundJobs.jobsDidChange() }
     }
 
     // MARK: - Stream Recording

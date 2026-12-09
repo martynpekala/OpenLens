@@ -5,6 +5,23 @@ enum ScreenshotFixtures {
         showsContextUsage || opensActiveContext || (isEnabled && ProcessInfo.processInfo.arguments.contains("SCREENSHOT_ACTIVE_CONTEXT_BUTTON"))
     }
 
+    static var showsBackgroundJobs: Bool {
+        isEnabled && ProcessInfo.processInfo.arguments.contains("SCREENSHOT_BACKGROUND_JOBS")
+    }
+
+    /// Background jobs of the default session, started a few minutes ago.
+    static var backgroundJobs: [OCV2Job] {
+        let now = Date().timeIntervalSince1970 * 1000
+        let json = """
+        [
+          {"kind":"subagent","id":"job_explore","sessionID":"\(defaultSessionID)","status":"running","title":"Explore","time":{"started":\(now - 4 * 60_000)},"childSessionID":"session-screenshot-2","agent":"explore","description":"Map the release scripts"},
+          {"kind":"shell","id":"job_tests","sessionID":"\(defaultSessionID)","status":"running","title":"Run tests","time":{"started":\(now - 95_000)},"shellID":"sh_1","command":"./scripts/test-ios.sh"},
+          {"kind":"image","id":"job_icon","sessionID":"\(defaultSessionID)","status":"completed","title":"App icon draft","time":{"started":\(now - 9 * 60_000),"completed":\(now - 8 * 60_000 - 12_000)},"path":"icon.png","model":"gpt-image-1"}
+        ]
+        """
+        return (try? JSONDecoder().decode([OCV2Job].self, from: Data(json.utf8))) ?? []
+    }
+
     static var showsContextUsage: Bool {
         isEnabled && ProcessInfo.processInfo.arguments.contains("SCREENSHOT_CONTEXT_USAGE")
     }

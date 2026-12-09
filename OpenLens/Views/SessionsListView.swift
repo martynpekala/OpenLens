@@ -67,6 +67,7 @@ struct SessionsListView: View {
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.sessionsService) private var sessionsService
     @Environment(\.connection) private var connection
+    @Environment(\.backgroundJobs) private var backgroundJobs
 
     init(
         initialState: InitialState,
@@ -337,7 +338,9 @@ struct SessionsListView: View {
     }
 
     private func sessionRow(_ session: OCSession) -> some View {
+        // A session with a running background job keeps working after its reply ends.
         let isBusy = sessionStatuses[session.id]?.type == .busy || sessionStatuses[session.id]?.type == .retry
+            || backgroundJobs.sessionIDsWithRunningJobs.contains(session.id)
         let isSelected = isSidebar && selectedSessionID == session.id
         let showsListExecutionOutcomes = connection.serverCapabilities?.protocolVersion == .v2
             || ScreenshotFixtures.showsExecutionOutcomes
@@ -470,6 +473,9 @@ struct SessionsListView: View {
         )
         guard !Task.isCancelled, generation == outcomeRefreshGeneration else { return }
         applyExecutionSnapshot(snapshot, requestedIDs: requestedIDs)
+        if connection.serverCapabilities?.protocolVersion == .v2 {
+            await backgroundJobs.refreshRunningSessions()
+        }
         if refreshAttention {
             let refreshed = await sessionsService.refreshUnreadResults(in: sessions, statuses: sessionStatuses)
             guard !Task.isCancelled, generation == outcomeRefreshGeneration else { return }

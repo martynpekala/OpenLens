@@ -1,0 +1,312 @@
+import Foundation
+import Testing
+@testable import OpenLens
+
+@MainActor
+struct BackgroundJobsServiceTests {
+
+    @Test func listsTheSessionsJobsIncludingDescendants() async throws {
+        let transport = JobsTransport()
+        await transport.setJobs([JobFixture.shell(id: "job_1", status: "running"), JobFixture.subagent(id: "job_2", status: "completed")])
+        let jobs = try await makeService(transport)
+
+        await jobs.refresh(sessionID: "ses_parent")
+
+        guard case .loaded(let list) = jobs.list(for: "ses_parent") else {
+            Issue.record("Expected a loaded list, got \(String(describing: jobs.list(for: "ses_parent")))")
+            return
+        }
+        #expect(list.map(\.id) == ["job_1", "job_2"])
+        #expect(list.first?.kind == .shell)
+        #expect(list.first?.command == "npm test")
+        #expect(list.last?.childSessionID == "ses_child")
+        #expect(jobs.runningCount(for: "ses_parent") == 1)
+        let query = try #require(await transport.requests().last { $0.path == "/api/experimental/job" }?.query)
+        #expect(query["sessionID"] == "ses_parent")
+        #expect(query["descendants"] == "true")
+    }
+
+    @Test func unsupportedServerFailureAndEmptyListAreDistinct() async throws {
+        let transport = JobsTransport()
+        let jobs = try await makeService(transport)
+
+        await transport.setListStatus(500)
+        await jobs.refresh(sessionID: "ses_parent")
+        guard case .failed = jobs.list(for: "ses_parent") else {
+            Issue.record("Expected a failure, got \(String(describing: jobs.list(for: "ses_parent")))")
+            return
+        }
+
+        await transport.setListStatus(404)
+        await jobs.refresh(sessionID: "ses_parent")
+        #expect(jobs.list(for: "ses_parent") == .unsupported)
+        #expect(jobs.runningCount(for: "ses_parent") == 0)
+
+        await transport.setListStatus(200)
+        await jobs.refresh(sessionID: "ses_parent")
+        #expect(jobs.list(for: "ses_parent") == .loaded([]))
+    }
+
+    @Test func unknownJobKindsAreListedGenerically() async throws {
+        let transport = JobsTransport()
+        await transport.setJobs([
+            #"{"kind":"browser","id":"job_9","sessionID":"ses_parent","status":"running","title":"Open page","time":{"started":1}}"#,
+        ])
+        let jobs = try await makeService(transport)
+
+        await jobs.refresh(sessionID: "ses_parent")
+
+        guard case .loaded(let list) = jobs.list(for: "ses_parent") else {
+            Issue.record("Expected a loaded list")
+            return
+        }
+        #expect(list.first?.kind == .other("browser"))
+        #expect(list.first?.title == "Open page")
+        #expect(jobs.runningCount(for: "ses_parent") == 1)
+    }
+
+    @Test func cancellingARunningJobShowsItCancelled() async throws {
+        let transport = JobsTransport()
+        await transport.setJobs([JobFixture.shell(id: "job_1", status: "running")])
+        await transport.setJobsAfterCancel([JobFixture.shell(id: "job_1", status: "cancelled")])
+        let jobs = try await makeService(transport)
+        await jobs.refresh(sessionID: "ses_parent")
+
+        await jobs.cancel(jobID: "job_1", sessionID: "ses_parent")
+
+        #expect(jobs.cancelOutcome(for: "job_1") == .cancelled)
+        #expect(jobs.runningCount(for: "ses_parent") == 0)
+        #expect(await transport.requests().filter { $0.method == "POST" }.map(\.path) == ["/api/experimental/job/job_1/cancel"])
+    }
+
+    @Test func cancellingAJobThatAlreadyEndedShowsItEnded() async throws {
+        let transport = JobsTransport()
+        await transport.setJobs([JobFixture.shell(id: "job_1", status: "running")])
+        let jobs = try await makeService(transport)
+        await jobs.refresh(sessionID: "ses_parent")
+        await transport.setJobs([JobFixture.shell(id: "job_1", status: "completed")])
+        await transport.setCancelStatus(400)
+
+        await jobs.cancel(jobID: "job_1", sessionID: "ses_parent")
+
+        #expect(jobs.cancelOutcome(for: "job_1") == .alreadyEnded)
+    }
+
+    @Test func aFailedCancelOfARunningJobShowsTheError() async throws {
+        let transport = JobsTransport()
+        await transport.setJobs([JobFixture.shell(id: "job_1", status: "running")])
+        await transport.setCancelStatus(500)
+        let jobs = try await makeService(transport)
+        await jobs.refresh(sessionID: "ses_parent")
+
+        await jobs.cancel(jobID: "job_1", sessionID: "ses_parent")
+
+        guard case .failed = jobs.cancelOutcome(for: "job_1") else {
+            Issue.record("Expected a failed cancel, got \(String(describing: jobs.cancelOutcome(for: "job_1")))")
+            return
+        }
+        #expect(jobs.runningCount(for: "ses_parent") == 1)
+    }
+
+    @Test func aSecondTapWhileCancellingSendsNoSecondRequest() async throws {
+        let transport = JobsTransport()
+        await transport.setJobs([JobFixture.shell(id: "job_1", status: "running")])
+        await transport.setCancelDelay(.milliseconds(150))
+        let jobs = try await makeService(transport)
+        await jobs.refresh(sessionID: "ses_parent")
+
+        async let first: Void = jobs.cancel(jobID: "job_1", sessionID: "ses_parent")
+        try await Task.sleep(for: .milliseconds(30))
+        #expect(jobs.isCancelling("job_1"))
+        await jobs.cancel(jobID: "job_1", sessionID: "ses_parent")
+        await first
+
+        #expect(await transport.requests().filter { $0.method == "POST" }.count == 1)
+        #expect(!jobs.isCancelling("job_1"))
+    }
+
+    @Test func aJobUpdateEventRefreshesTheOpenSessionsJobs() async throws {
+        let transport = JobsTransport()
+        await transport.setJobs([JobFixture.shell(id: "job_1", status: "running")])
+        let (chat, jobs) = try await makeChat(transport)
+        await jobs.refresh(sessionID: "ses_parent")
+        await transport.setJobs([JobFixture.shell(id: "job_1", status: "completed")])
+
+        var adapter = V2EventAdapter()
+        let event = try #require(try adapter.event([
+            "type": "experimental.job.updated",
+            "data": ["info": ["kind": "shell", "id": "job_1", "sessionID": "ses_parent", "status": "completed",
+                              "time": ["started": 1, "completed": 2], "shellID": "sh_1", "command": "npm test"]],
+        ], directory: nil))
+        chat.receiveStreamEvent(.raw(event))
+
+        try await waitUntil { jobs.runningCount(for: "ses_parent") == 0 }
+    }
+
+    @Test func runningJobsAcrossTheServerMarkTheirSessions() async throws {
+        let transport = JobsTransport()
+        await transport.setJobs([
+            JobFixture.shell(id: "job_1", status: "running", sessionID: "ses_a"),
+            JobFixture.subagent(id: "job_2", status: "running", sessionID: "ses_b"),
+        ])
+        let jobs = try await makeService(transport)
+
+        await jobs.refreshRunningSessions()
+
+        #expect(jobs.sessionIDsWithRunningJobs == ["ses_a", "ses_b"])
+        let query = try #require(await transport.requests().last { $0.path == "/api/experimental/job" }?.query)
+        #expect(query["status"] == "running")
+        #expect(query["sessionID"] == nil)
+    }
+
+    @Test func aServerWithoutJobsIsNotAskedAgain() async throws {
+        let transport = JobsTransport()
+        await transport.setListStatus(404)
+        let jobs = try await makeService(transport)
+
+        await jobs.refreshRunningSessions()
+        await jobs.refreshRunningSessions()
+
+        #expect(jobs.sessionIDsWithRunningJobs.isEmpty)
+        #expect(await transport.requests().filter { $0.path == "/api/experimental/job" }.count == 1)
+    }
+
+    @Test func aTransientFailureKeepsTheLoadedList() async throws {
+        let transport = JobsTransport()
+        await transport.setJobs([JobFixture.shell(id: "job_1", status: "running")])
+        let jobs = try await makeService(transport)
+        await jobs.refresh(sessionID: "ses_parent")
+
+        await transport.setListStatus(503)
+        await jobs.refresh(sessionID: "ses_parent")
+
+        #expect(jobs.runningCount(for: "ses_parent") == 1)
+    }
+
+    @Test func aRequestedCancelResolvesWhenTheJobStops() async throws {
+        let transport = JobsTransport()
+        await transport.setJobs([JobFixture.shell(id: "job_1", status: "running")])
+        let jobs = try await makeService(transport)
+        await jobs.refresh(sessionID: "ses_parent")
+        await jobs.cancel(jobID: "job_1", sessionID: "ses_parent")
+        #expect(jobs.cancelOutcome(for: "job_1") == .requested)
+
+        await transport.setJobs([JobFixture.shell(id: "job_1", status: "cancelled")])
+        await jobs.refresh(sessionID: "ses_parent")
+
+        #expect(jobs.cancelOutcome(for: "job_1") == .cancelled)
+    }
+
+    @Test func aMalformedJobDoesNotHideTheOthers() async throws {
+        let transport = JobsTransport()
+        await transport.setJobs([
+            #"{"kind":"shell","id":"job_bad","status":"running"}"#,
+            JobFixture.shell(id: "job_1", status: "running"),
+        ])
+        let jobs = try await makeService(transport)
+
+        await jobs.refresh(sessionID: "ses_parent")
+
+        #expect(jobs.list(for: "ses_parent").map { if case .loaded(let list) = $0 { list.map(\.id) } else { [] } } == ["job_1"])
+    }
+
+    private func makeChat(_ transport: JobsTransport) async throws -> (ChatClient, BackgroundJobsService) {
+        let api = OpenCodeClient(baseURL: URL(string: "https://example.com")!, transport: transport)
+        let connection = ConnectionManager(testClient: api, capabilities: try await api.probeCapabilities())
+        let chat = ChatClient(
+            connection: connection, liveActivity: TestLiveActivityProvider(),
+            sessionsService: SessionsService(connection: connection), messagesService: MessagesService(connection: connection),
+            providersService: ProvidersService(connection: connection), questionService: QuestionService(connection: connection),
+            savedConnectionsStore: SavedConnectionsStore(initialConnections: []), recordedReplayStore: RecordedReplayStore()
+        )
+        let jobs = BackgroundJobsService(connection: connection)
+        chat.backgroundJobs = jobs
+        chat.currentSession = OCSession(id: "ses_parent", title: "Jobs", time: .init(created: 0, updated: 0))
+        return (chat, jobs)
+    }
+
+    private func waitUntil(_ condition: () -> Bool) async throws {
+        for _ in 0..<100 where !condition() {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(condition())
+    }
+
+    private func makeService(_ transport: JobsTransport) async throws -> BackgroundJobsService {
+        let api = OpenCodeClient(baseURL: URL(string: "https://example.com")!, transport: transport)
+        let connection = ConnectionManager(testClient: api, capabilities: try await api.probeCapabilities())
+        return BackgroundJobsService(connection: connection)
+    }
+}
+
+enum JobFixture {
+    static func shell(id: String, status: String, sessionID: String = "ses_parent") -> String {
+        #"{"kind":"shell","id":"\#(id)","sessionID":"\#(sessionID)","status":"\#(status)","title":"Run tests","time":{"started":1765000000000},"shellID":"sh_1","command":"npm test"}"#
+    }
+
+    static func subagent(id: String, status: String, sessionID: String = "ses_parent") -> String {
+        #"{"kind":"subagent","id":"\#(id)","sessionID":"\#(sessionID)","status":"\#(status)","title":"Explore","time":{"started":1765000000000,"completed":1765000060000},"childSessionID":"ses_child","agent":"explore","description":"Map the code"}"#
+    }
+}
+
+actor JobsTransport: OpenCodeTransport {
+    struct Request: Sendable {
+        let method: String
+        let path: String
+        let query: [String: String]
+    }
+
+    private var recorded: [Request] = []
+    private var jobs: [String] = []
+    private var listStatus = 200
+    private var cancelStatus = 204
+    private var jobsAfterCancel: [String]?
+    private var infoBody = #"{"version":"2.4.6"}"#
+    private var cancelDelay: Duration?
+
+    func requests() -> [Request] { recorded }
+    func setJobs(_ value: [String]) { jobs = value }
+    func setListStatus(_ value: Int) { listStatus = value }
+    func setCancelStatus(_ value: Int) { cancelStatus = value }
+    func setJobsAfterCancel(_ value: [String]) { jobsAfterCancel = value }
+    func setCancelDelay(_ value: Duration) { cancelDelay = value }
+
+    func data(for request: URLRequest) async throws -> (Data, URLResponse) {
+        let url = request.url!
+        let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+        let query = Dictionary(items.map { ($0.name, $0.value ?? "") }, uniquingKeysWith: { $1 })
+        recorded.append(Request(method: request.httpMethod ?? "GET", path: url.path, query: query))
+        var status = 200
+        var body: String
+        switch url.path {
+        case "/api/info":
+            body = infoBody
+        case "/api/experimental/job":
+            status = listStatus
+            body = status == 200 ? #"{"data":[\#(jobs.joined(separator: ","))]}"# : #"{"message":"failed"}"#
+        case let path where path.hasPrefix("/api/experimental/job/") && path.hasSuffix("/cancel"):
+            if let cancelDelay { try await Task.sleep(for: cancelDelay) }
+            status = cancelStatus
+            body = status == 204 ? "" : #"{"message":"cancel failed"}"#
+            if status == 204, let jobsAfterCancel { jobs = jobsAfterCancel }
+        default:
+            body = #"{"data":[]}"#
+        }
+        return (Data(body.utf8), HTTPURLResponse(url: url, statusCode: status, httpVersion: nil, headerFields: nil)!)
+    }
+
+    nonisolated func makeEventStream(
+        request: URLRequest,
+        deliveryQueue: DispatchQueue,
+        callbacks: OpenCodeEventStreamCallbacks
+    ) -> any OpenCodeEventStream {
+        JobsEventStream()
+    }
+}
+
+nonisolated final class JobsEventStream: OpenCodeEventStream, @unchecked Sendable {
+    func start() {}
+    func suspend() {}
+    func resume() {}
+    func cancel() {}
+}
