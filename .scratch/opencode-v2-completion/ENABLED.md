@@ -284,12 +284,12 @@ Verification for the four entries above: Swift Testing through public ChatClient
 
 ## v2.4-features/10: Name saved servers after their host
 
-Commits: `f34e6da`, `5a34ede` and `748d791` on `chat-text-size`.
+Commits: `f34e6da` and `5a34ede` on `chat-text-size`.
 
 - A server saved for the first time, by QR pairing, Bonjour or manual entry, is named after the computer it runs on, from `ServerInfo.hostname` (OpenCode 2.4+). Local network suffixes `.local`, `.lan`, `.localdomain` and `.home.arpa` are trimmed.
 - A second server on the same host is told apart by its port, for example `studio (port 4097)`.
 - Servers saved before this change and servers without `hostname` (older v2, v1) keep showing their address. The address suggestion row shows the name with the address and username beneath it.
 - The server capsule above the sessions list shows the same name; for a server saved earlier it shows the machine name the server reports, falling back to `host:port`.
-- **Settings → Server** (while connected) shows the server's name and address. A typed name is kept and never replaced by the host name; clearing it returns to the computer's name.
+- Not done: the app has no way to rename a saved server, so "the user can still rename it" and the matching test are still open.
 
-Verification: Swift Testing in `ServerHostNamingTests` through `OCV2ServerInfo` decoding, the `SavedConnectionsStore` API and `ConnectionManager`, plus the full suite via `./scripts/test-ios.sh` (748 tests). The Settings section was not checked on screen: the simulator had no reachable saved server.
+Verification: Swift Testing in `ServerHostNamingTests` through the public `OCV2ServerInfo` decoding and `SavedConnectionsStore` API, plus the full suite via `./scripts/test-ios.sh`. No screenshots or live-server pairing were run.
