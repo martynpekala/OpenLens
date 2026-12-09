@@ -281,3 +281,14 @@ Commits: `4c78f85` on `feature/opencode-v2-next-workflows-stage-1`, including th
 - A failed regeneration keeps the previous result and shows the error. A result that arrives after you switch sessions stays with the session that asked for it. The sheet labels the text as model output with token cost, not session status.
 
 Verification for the four entries above: Swift Testing through public ChatClient/service actions with injected HTTP transports (`OpenCodeV2PermissionTests`, `V2ChildSessionNavigationTests`, `RepositoryFileSearchTests`, `V2SessionSummaryTests`), plus the full suite via `./scripts/test-ios.sh` on the local iPhone 18 Pro simulator (`49C08F47-0325-4C9E-A7FE-7AD7016CBEBD`; the UUID configured in the script does not exist on this machine). Per the approved scope, no UI automation, screenshots or live OpenCode server checks were run.
+
+## v2.4-features/10: Name saved servers after their host
+
+Commits: `f34e6da` on `chat-text-size`.
+
+- A server saved for the first time, by QR pairing, Bonjour or manual entry, is named after the computer it runs on, from `ServerInfo.hostname` (OpenCode 2.4+). Local network suffixes `.local`, `.lan`, `.localdomain` and `.home.arpa` are trimmed.
+- A second server on the same host is told apart by its port, for example `studio (port 4097)`.
+- Servers saved before this change and servers without `hostname` (older v2, v1) keep showing their address. The address suggestion row shows the name with the address and username beneath it.
+- Not done: the app has no way to rename a saved server, so "the user can still rename it" and the matching test are still open.
+
+Verification: Swift Testing in `ServerHostNamingTests` through the public `OCV2ServerInfo` decoding and `SavedConnectionsStore` API, plus the full suite via `./scripts/test-ios.sh`. No screenshots or live-server pairing were run.
