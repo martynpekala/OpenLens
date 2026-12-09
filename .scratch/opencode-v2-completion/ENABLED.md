@@ -293,3 +293,17 @@ Commits: `f34e6da` and `5a34ede` on `chat-text-size`.
 - Not done: the app has no way to rename a saved server, so "the user can still rename it" and the matching test are still open.
 
 Verification: Swift Testing in `ServerHostNamingTests` through the public `OCV2ServerInfo` decoding and `SavedConnectionsStore` API, plus the full suite via `./scripts/test-ios.sh`. No screenshots or live-server pairing were run.
+
+## v2.4-features/02: See and cancel background jobs
+
+Commits: `4957723` on `chat-text-size`.
+
+- The open chat shows **N running** next to the model picker when the session or its child sessions have running background jobs (shell commands, subagents, image and video generation, Code Mode). It uses OpenCode's experimental `GET /api/experimental/job?sessionID=&descendants=true`.
+- Tapping it opens **Background Jobs**: kind, command or title, how long it has been running (or how long it ran and how it ended), running jobs first. A subagent job has **Open conversation**, which opens its child session.
+- **Cancel** asks for confirmation, ignores a second tap while it runs, then shows what the server did: cancelled, already ended (not a failed cancel), still stopping (resolved when the job ends) or the error.
+- The list refreshes on `experimental.job.updated` and after the event stream reconnects. A late response stays with the session that asked for it, and state from a previous server is dropped.
+- Sessions that own a running job keep the working marker in the session list, from a server-wide `status=running` query in the list's status refresh.
+- Unknown job kinds are listed generically, and a malformed job is skipped without hiding the others. A server without the endpoint hides the indicator and is not asked again on that connection. "Unsupported", a failure and an empty list are separate states, and a transient failure keeps the list already loaded.
+- Not done: no separate server-wide jobs screen. A shell job running inside a child session marks the child in the session list, not its parent. The chip reads "N running"; the full "N jobs running in background" is its accessibility label.
+
+Verification: Swift Testing in `BackgroundJobsServiceTests` (13 tests) through the service, `OpenCodeClient` and `ChatClient.receiveStreamEvent` with a stubbed HTTP transport, plus the full suite via `./scripts/test-ios.sh` (758 tests). Screenshots of the indicator, the list and the cancel confirmation are from screenshot mode (`SCREENSHOT_BACKGROUND_JOBS`), not a live server; they are in `.scratch/opencode-v2-4-server-features/screenshots/`.
