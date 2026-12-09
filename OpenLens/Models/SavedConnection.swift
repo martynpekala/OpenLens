@@ -448,6 +448,16 @@ final class SavedConnectionsStore {
         persist()
     }
 
+    /// Sets the name the user typed. A blank name hands naming back to the
+    /// host, which takes effect on the next `nameAfterHost`.
+    func renameConnection(connectionID: String, to name: String) {
+        guard let index = connections.firstIndex(where: { $0.id == connectionID }) else { return }
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        connections[index].name = trimmed.nilIfBlank
+        connections[index].awaitsHostName = trimmed.isEmpty ? true : nil
+        persist()
+    }
+
     private static let localNetworkSuffixes = [".local", ".lan", ".localdomain", ".home.arpa"]
 
     nonisolated static func hostDisplayName(_ hostname: String?) -> String? {
