@@ -5,14 +5,12 @@ struct SettingsView: View {
     private let repositoryURL = URL(string: "https://github.com/martynpekala/OpenLens")!
 
     @Environment(\.connection) private var connection
-    @Environment(\.savedConnections) private var savedConnections
     @Environment(\.liveActivity) private var liveActivity
     @Environment(\.requestReviewPrompt) private var requestReviewPrompt
     @Environment(\.gitHubStarsService) private var gitHubStars
     @Environment(\.whatsNewService) private var whatsNew
 
     @State private var showDisconnectConfirmation = false
-    @State private var serverNameDraft = ""
     @State private var whatsNewPresentation: WhatsNewPresentation?
 
     @AppStorage(AppPreferenceKeys.showThinking) private var showThinking = true
@@ -50,10 +48,6 @@ struct SettingsView: View {
 
     var body: some View {
         Form {
-            if showsDisconnectToolbarButton, let server = savedConnections.activeConnection {
-                serverSection(server)
-            }
-
             Section(AppText.settingsAppPreferences) {
                 Toggle(isOn: $showThinking) {
                     preferenceLabel(AppText.showThinking, subtitle: AppText.showThinkingSubtitle, icon: "brain")
@@ -220,31 +214,6 @@ struct SettingsView: View {
                 Text(subtitle)
                     .font(.footnote)
                     .foregroundStyle(.secondary)
-            }
-        }
-    }
-
-    private func serverSection(_ server: SavedConnection) -> some View {
-        Section {
-            LabeledContent(AppText.settingsServerName) {
-                TextField(AppText.settingsServerName, text: $serverNameDraft, prompt: Text(server.address))
-                    .multilineTextAlignment(.trailing)
-                    .textInputAutocapitalization(.words)
-                    .autocorrectionDisabled()
-                    .submitLabel(.done)
-                    .onSubmit { connection.renameActiveServer(to: serverNameDraft) }
-                    .accessibilityIdentifier("settings.serverName")
-            }
-            detailRow(AppText.settingsServerAddress, value: server.address)
-        } header: {
-            Text(AppText.settingsServer)
-        } footer: {
-            Text(AppText.settingsServerNameFooter)
-        }
-        .task(id: server.name) { serverNameDraft = server.name ?? "" }
-        .onDisappear {
-            if serverNameDraft != (server.name ?? "") {
-                connection.renameActiveServer(to: serverNameDraft)
             }
         }
     }

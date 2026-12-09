@@ -88,14 +88,6 @@ final class ConnectionManager: ConnectionProviding {
         return host
     }
 
-    /// Renames the connected saved server. A blank name returns it to the
-    /// machine name the server reports.
-    func renameActiveServer(to name: String) {
-        guard let store = savedConnectionsStore, let id = store.activeConnectionID else { return }
-        store.renameConnection(connectionID: id, to: name)
-        store.nameAfterHost(connectionID: id, hostname: serverCapabilities?.serverInfo?.hostname)
-    }
-
     var isConnected: Bool {
         if case .connected = state { return true }
         return false
