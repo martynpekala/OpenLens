@@ -19,6 +19,41 @@ struct ReleaseHighlights: Identifiable, Equatable {
 
     /// Every release that has highlights. Releases without any, such as bug-fix releases, are simply absent.
     static let catalog: [ReleaseHighlights] = [
+        ReleaseHighlights(version: "2.3", highlights: [
+            ReleaseHighlight(
+                id: "2.3.one-tap-answers",
+                systemImage: "hand.tap",
+                title: AppText.whatsNew23OneTapTitle,
+                text: AppText.whatsNew23OneTapText,
+                requiresOpenCodeV2: true
+            ),
+            ReleaseHighlight(
+                id: "2.3.background-jobs",
+                systemImage: "gearshape.2",
+                title: AppText.whatsNew23BackgroundJobsTitle,
+                text: AppText.whatsNew23BackgroundJobsText,
+                requiresOpenCodeV2: true
+            ),
+            ReleaseHighlight(
+                id: "2.3.chat-text-size",
+                systemImage: "textformat.size",
+                title: AppText.whatsNew23TextSizeTitle,
+                text: AppText.whatsNew23TextSizeText
+            ),
+            ReleaseHighlight(
+                id: "2.3.server-names",
+                systemImage: "desktopcomputer",
+                title: AppText.whatsNew23ServerNamesTitle,
+                text: AppText.whatsNew23ServerNamesText,
+                requiresOpenCodeV2: true
+            ),
+            ReleaseHighlight(
+                id: "2.3.hide-sidebar",
+                systemImage: "sidebar.left",
+                title: AppText.whatsNew23HideSidebarTitle,
+                text: AppText.whatsNew23HideSidebarText
+            ),
+        ]),
         ReleaseHighlights(version: "2.2", highlights: [
             ReleaseHighlight(
                 id: "2.2.catch-up",

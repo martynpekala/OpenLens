@@ -280,6 +280,16 @@ enum AppText {
     static let whatsNew22FileSearchText = "Find a file by name or path in the repository picker instead of browsing folder by folder."
     static let whatsNew22LiveActivityTitle = "A Live Activity for each session"
     static let whatsNew22LiveActivityText = "Sessions running at the same time each get their own Live Activity, labeled with the session title."
+    static let whatsNew23OneTapTitle = "Answer questions with one tap"
+    static let whatsNew23OneTapText = "When the agent asks you to pick one option, tap it to answer. Choose Other… to type your own answer."
+    static let whatsNew23BackgroundJobsTitle = "See background jobs"
+    static let whatsNew23BackgroundJobsText = "Tap the running jobs count in a chat to see shell commands and subagents still working, and cancel any of them."
+    static let whatsNew23TextSizeTitle = "Choose the chat text size"
+    static let whatsNew23TextSizeText = "Make messages bigger or smaller in Settings > Chat Text Size."
+    static let whatsNew23ServerNamesTitle = "Servers named after your computer"
+    static let whatsNew23ServerNamesText = "A newly saved server shows the name of the computer it runs on instead of its address."
+    static let whatsNew23HideSidebarTitle = "Hide the chat sidebar"
+    static let whatsNew23HideSidebarText = "On a wide screen, hide the sessions sidebar to give the conversation the whole width."
 
     static func whatsNewVersion(_ version: String) -> String {
         "Version \(version)"

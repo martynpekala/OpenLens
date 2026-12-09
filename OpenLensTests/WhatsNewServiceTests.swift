@@ -114,10 +114,12 @@ struct WhatsNewServiceTests {
         }
     }
 
-    @Test func bundledCatalogHasHighlightsForCurrentRelease() {
+    @Test(arguments: ["2.2", "2.3"])
+    func bundledCatalogHasHighlightsForEachRelease(version: String) {
         withDefaults { defaults in
-            let service = WhatsNewService(currentVersion: "2.2", userDefaults: defaults)
+            let service = WhatsNewService(currentVersion: version, userDefaults: defaults)
 
+            #expect(service.latestReleaseHighlights?.version == version)
             #expect(service.latestReleaseHighlights?.highlights.count == 5)
         }
     }
