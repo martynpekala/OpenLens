@@ -87,9 +87,20 @@ struct SavedConnection: Codable, Identifiable, Hashable {
     /// Timestamp of last successful connection (for sorting recent-first).
     var lastConnectedAt: Date?
 
-    /// Display label derived from the URL.
+    /// Name shown for this server, such as the host's machine name.
+    var name: String? = nil
+
+    /// Set on a connection saved for the first time, until it is named after
+    /// its host. Servers saved before host naming existed keep their address.
+    var awaitsHostName: Bool? = nil
+
+    /// Label for this server: its name, or the address without the scheme.
     var displayName: String {
-        // Strip scheme for a cleaner label
+        name?.nilIfBlank ?? address
+    }
+
+    /// The server address without the scheme.
+    var address: String {
         serverURL
             .replacingOccurrences(of: "http://", with: "")
             .replacingOccurrences(of: "https://", with: "")
@@ -137,6 +148,12 @@ struct SavedConnection: Codable, Identifiable, Hashable {
         return URL(string: urlString)
     }
 
+    /// The server's port, or the scheme's default when the address has none.
+    var port: Int? {
+        guard let baseURL else { return nil }
+        return baseURL.port ?? (baseURL.scheme == "https" ? 443 : 80)
+    }
+
     /// HTTP Basic Auth header value.
     var authHeader: String? {
         let user = username.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -168,6 +185,8 @@ struct SavedConnectionPublicSnapshot: Codable, Equatable {
     var selectedProjectDirectory: String?
     var recentProjectDirectories: [String]?
     var lastConnectedAt: Date?
+    var name: String? = nil
+    var awaitsHostName: Bool? = nil
 
     nonisolated init(connection: SavedConnection) {
         id = connection.id
@@ -182,6 +201,8 @@ struct SavedConnectionPublicSnapshot: Codable, Equatable {
         selectedProjectDirectory = connection.selectedProjectDirectory
         recentProjectDirectories = connection.recentProjectDirectories
         lastConnectedAt = connection.lastConnectedAt
+        name = connection.name
+        awaitsHostName = connection.awaitsHostName
     }
 
     nonisolated func savedConnectionWithoutPassword() -> SavedConnection {
@@ -200,6 +221,8 @@ struct SavedConnectionPublicSnapshot: Codable, Equatable {
         )
         connection.defaultProviderID = defaultProviderID
         connection.defaultModelID = defaultModelID
+        connection.name = name
+        connection.awaitsHostName = awaitsHostName
         return connection
     }
 }
@@ -279,13 +302,14 @@ final class SavedConnectionsStore {
             return connection
         } else {
             // Create new
-            let connection = SavedConnection(
+            var connection = SavedConnection(
                 id: UUID().uuidString,
                 serverURL: serverURL,
                 username: username,
                 password: password,
                 lastConnectedAt: Date()
             )
+            connection.awaitsHostName = true
             connections.insert(connection, at: 0)
             activeConnectionID = connection.id
             persist()
@@ -405,6 +429,34 @@ final class SavedConnectionsStore {
             existing: connection.recentProjectDirectories ?? [],
             selected: connection.selectedProjectDirectory
         )
+    }
+
+    /// Names a connection after the machine its server runs on, trimming
+    /// local network suffixes such as `.local` and `.lan`.
+    func nameAfterHost(connectionID: String, hostname: String?) {
+        guard let index = connections.firstIndex(where: { $0.id == connectionID }),
+              connections[index].awaitsHostName == true,
+              var hostName = Self.hostDisplayName(hostname) else { return }
+        let nameIsTaken = connections.contains {
+            $0.id != connectionID && $0.name?.caseInsensitiveCompare(hostName) == .orderedSame
+        }
+        if nameIsTaken, let port = connections[index].port {
+            hostName += " (port \(port))"
+        }
+        connections[index].name = hostName
+        connections[index].awaitsHostName = nil
+        persist()
+    }
+
+    private static let localNetworkSuffixes = [".local", ".lan", ".localdomain", ".home.arpa"]
+
+    nonisolated private static func hostDisplayName(_ hostname: String?) -> String? {
+        guard var name = hostname?.trimmingCharacters(in: .whitespacesAndNewlines) else { return nil }
+        while name.hasSuffix(".") { name.removeLast() }
+        if let suffix = localNetworkSuffixes.first(where: { name.lowercased().hasSuffix($0) }) {
+            name.removeLast(suffix.count)
+        }
+        return name.nilIfBlank
     }
 
     /// Finds an existing saved connection matching a server URL and username.
@@ -677,6 +729,8 @@ private extension SavedConnection {
         selectedProjectDirectory = snapshot.selectedProjectDirectory
         recentProjectDirectories = snapshot.recentProjectDirectories
         lastConnectedAt = snapshot.lastConnectedAt
+        name = snapshot.name ?? name
+        awaitsHostName = snapshot.awaitsHostName
     }
 }
 

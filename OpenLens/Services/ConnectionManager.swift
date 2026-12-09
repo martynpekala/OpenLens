@@ -185,6 +185,10 @@ final class ConnectionManager: ConnectionProviding {
                     connectionID: activeConnectionID,
                     directory: self.selectedProjectDirectory
                 )
+                savedConnectionsStore?.nameAfterHost(
+                    connectionID: activeConnectionID,
+                    hostname: capabilities.serverInfo?.hostname
+                )
             }
 
             let sse = SSEClient(

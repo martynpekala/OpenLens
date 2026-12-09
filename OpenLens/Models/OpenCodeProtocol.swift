@@ -25,17 +25,21 @@ nonisolated struct OCV2ServerInfo: Codable, Equatable, Sendable {
     let pid: Int?
     let urls: [String]
     let paths: OCV2ServerPaths?
+    /// The machine name the server runs on (`os.hostname()`), from v2.4.
+    let hostname: String?
 
     init(
         version: String,
         pid: Int? = nil,
         urls: [String] = [],
-        paths: OCV2ServerPaths? = nil
+        paths: OCV2ServerPaths? = nil,
+        hostname: String? = nil
     ) {
         self.version = version
         self.pid = pid
         self.urls = urls
         self.paths = paths
+        self.hostname = hostname
     }
 
     init(from decoder: Decoder) throws {
@@ -44,6 +48,7 @@ nonisolated struct OCV2ServerInfo: Codable, Equatable, Sendable {
         pid = try container.decodeIfPresent(Int.self, forKey: .pid)
         urls = try container.decodeIfPresent([String].self, forKey: .urls) ?? []
         paths = try container.decodeIfPresent(OCV2ServerPaths.self, forKey: .paths)
+        hostname = try container.decodeIfPresent(String.self, forKey: .hostname)
     }
 
     var isUsable: Bool {
@@ -51,7 +56,7 @@ nonisolated struct OCV2ServerInfo: Codable, Equatable, Sendable {
     }
 
     enum CodingKeys: String, CodingKey {
-        case version, pid, urls, paths
+        case version, pid, urls, paths, hostname
     }
 }
 

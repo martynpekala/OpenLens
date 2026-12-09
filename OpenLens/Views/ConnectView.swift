@@ -411,7 +411,7 @@ struct ConnectView: View {
                     .lineLimit(1)
                     .truncationMode(.middle)
 
-                Text(saved.username)
+                Text(saved.displayName == saved.address ? saved.username : "\(saved.address) · \(saved.username)")
                     .font(.system(size: 11))
                     .foregroundStyle(Color.appSecondary.opacity(0.72))
                     .lineLimit(1)
