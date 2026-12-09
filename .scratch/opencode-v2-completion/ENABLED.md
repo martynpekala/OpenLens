@@ -307,3 +307,16 @@ Commits: `4957723` on `chat-text-size`.
 - Not done: no separate server-wide jobs screen. A shell job running inside a child session marks the child in the session list, not its parent. The chip reads "N running"; the full "N jobs running in background" is its accessibility label.
 
 Verification: Swift Testing in `BackgroundJobsServiceTests` (13 tests) through the service, `OpenCodeClient` and `ChatClient.receiveStreamEvent` with a stubbed HTTP transport, plus the full suite via `./scripts/test-ios.sh` (758 tests). Screenshots of the indicator, the list and the cancel confirmation are from screenshot mode (`SCREENSHOT_BACKGROUND_JOBS`), not a live server; they are in `.scratch/opencode-v2-4-server-features/screenshots/`.
+
+## v2.4-features/12: Answer agent questions with one tap
+
+Commits: `85972ec` on `chat-text-size`.
+
+- A form with a single choice question (one visible string field with options) shows each option as a button that answers immediately. There is no Submit button. Forms with more fields, multiple choice or free text keep Submit.
+- **Other…** opens a text field with **Send** when the question allows a custom answer (`custom: true`), and is hidden otherwise.
+- The question, its description and the option labels and descriptions use the chat's Markdown renderer and its text size setting, in chat and in Inbox.
+- When the server rejects an answer (`FormInvalidAnswerError`), its message appears below the form and the form stays open with the input kept. A form already answered, cancelled or removed from another client (`FormAlreadySettledError`, `FormNotFoundError`) closes without an error, in chat and in Inbox.
+- The 2026-12 form schemas (`Form.*_1`) are structural copies with no wire change, so decoding needed no change. Unknown field types still show the generic fallback.
+- Not done: global MCP forms keep the full form so their workspace notice stays visible. The server's error is shown below the form, not mapped to a specific field. A choice question next to other fields keeps Submit.
+
+Verification: Swift Testing in `OneTapFormAnswerTests` (one-tap rules, custom answers, validation error, answered elsewhere, error classification, changed schemas) through `InteractiveFormSafety` and `ChatClient.respondToForm` with a stubbed HTTP transport, plus the full suite via `./scripts/test-ios.sh` (767 tests). Screenshots of a choice question and a custom answer are from screenshot mode (`SCREENSHOT_FORM_SHEET SCREENSHOT_CONDITIONAL_FORM=choice`), not a live server; they are in `.scratch/opencode-v2-4-server-features/screenshots/`.
