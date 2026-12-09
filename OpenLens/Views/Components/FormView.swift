@@ -8,6 +8,8 @@ struct FormView: View {
     let onSubmit: ([String: OCFormValue]) -> Void
     let onCancel: () -> Void
     let isSubmitting: Bool
+    /// The server's reason for rejecting the last answer, shown with the form.
+    var submissionError: String? = nil
 
     @State private var strings: [String: String] = [:]
     @State private var numbers: [String: String] = [:]
@@ -23,32 +25,18 @@ struct FormView: View {
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(alignment: .leading, spacing: 20) {
-                    Text(form.title)
-                        .font(.title3.weight(.semibold))
-                        .accessibilityAddTraits(.isHeader)
-
-                    if form.isGlobal {
-                        VStack(alignment: .leading, spacing: 6) {
-                            Text("This MCP interaction belongs to the workspace and is available from Inbox.")
-                                .font(.subheadline)
-                            if let directory = form.globalDirectory {
-                                Text(directory)
-                                    .font(.caption.monospaced())
-                            }
-                        }
-                        .foregroundStyle(.secondary)
-                    }
-
-                    if form.hasUnsupportedFields {
-                        unsupportedNotice
-                    }
-
-                    ForEach(visibleFields) { field in
-                        fieldView(field)
-                    }
+                if let choiceField = oneTapChoiceField {
+                    OneTapChoiceQuestionView(
+                        form: form,
+                        field: choiceField,
+                        isSubmitting: isSubmitting,
+                        submissionError: submissionError,
+                        onAnswer: onSubmit
+                    )
+                    .padding(20)
+                } else {
+                    fieldsForm
                 }
-                .padding(20)
             }
             .background(Color(.systemGroupedBackground))
             .navigationTitle(form.isGlobal ? "Global MCP Form" : "Agent Form")
@@ -61,15 +49,55 @@ struct FormView: View {
                     .disabled(isSubmitting)
                     .accessibilityHint("Cancels this form without submitting it")
                 }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button(AppText.submit) {
-                        submit()
+                if oneTapChoiceField == nil {
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button(AppText.submit) {
+                            submit()
+                        }
+                        .disabled(!canSubmit || isSubmitting)
                     }
-                    .disabled(!canSubmit || isSubmitting)
                 }
             }
         }
         .onAppear(perform: populateDefaults)
+    }
+
+    /// Single-choice questions answer with one tap instead of Submit.
+    private var oneTapChoiceField: OCFormField? {
+        InteractiveFormSafety.oneTapChoiceField(for: form)
+    }
+
+    private var fieldsForm: some View {
+        VStack(alignment: .leading, spacing: 20) {
+            Text(form.title)
+                .font(.title3.weight(.semibold))
+                .accessibilityAddTraits(.isHeader)
+
+            if form.isGlobal {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("This MCP interaction belongs to the workspace and is available from Inbox.")
+                        .font(.subheadline)
+                    if let directory = form.globalDirectory {
+                        Text(directory)
+                            .font(.caption.monospaced())
+                    }
+                }
+                .foregroundStyle(.secondary)
+            }
+
+            if form.hasUnsupportedFields {
+                unsupportedNotice
+            }
+
+            ForEach(visibleFields) { field in
+                fieldView(field)
+            }
+
+            if let submissionError {
+                FormSubmissionErrorLabel(message: submissionError)
+            }
+        }
+        .padding(20)
     }
 
     private var unsupportedNotice: some View {

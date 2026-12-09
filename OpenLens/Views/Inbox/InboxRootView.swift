@@ -25,6 +25,8 @@ struct InboxRootView: View {
     @State private var activeQuestion: OCQuestionRequest?
     @State private var activeForm: OCFormRequest?
     @State private var isResolvingForm = false
+    @State private var formSubmissionError: String?
+    @AppStorage(AppPreferenceKeys.chatTextScale) private var chatTextScale = ChatTextScale.defaultValue
 
     var body: some View {
         Group {
@@ -63,7 +65,7 @@ struct InboxRootView: View {
                 }
             )
         }
-        .sheet(item: $activeForm) { form in
+        .sheet(item: $activeForm, onDismiss: { formSubmissionError = nil }) { form in
             FormView(
                 form: form,
                 onSubmit: { answer in
@@ -76,8 +78,10 @@ struct InboxRootView: View {
                         await cancelForm(form)
                     }
                 },
-                isSubmitting: isResolvingForm
+                isSubmitting: isResolvingForm,
+                submissionError: formSubmissionError
             )
+            .environment(\.chatTextScale, ChatTextScale.clamped(chatTextScale))
             .interactiveDismissDisabled(isResolvingForm)
         }
     }
@@ -456,19 +460,32 @@ struct InboxRootView: View {
     private func submitForm(_ form: OCFormRequest, answer: [String: OCFormValue]) async {
         guard !isResolvingForm else { return }
         isResolvingForm = true
+        formSubmissionError = nil
         defer { isResolvingForm = false }
 
         do {
             try await inboxService.respondToForm(form, answer: answer)
-            if chatClient.pendingForm?.id == form.id, chatClient.pendingForm?.owner == form.owner {
-                chatClient.pendingForm = nil
-                chatClient.showFormSheet = false
-            }
-            activeForm = nil
+            closeResolvedForm(form)
             await loadInbox(force: true)
         } catch {
-            viewState = .error(error.localizedDescription)
+            switch OCFormReplyFailure(error) {
+            case .settledElsewhere:
+                closeResolvedForm(form)
+                await loadInbox(force: true)
+            case .invalidAnswer(let message):
+                formSubmissionError = message
+            case .other:
+                viewState = .error(error.localizedDescription)
+            }
         }
+    }
+
+    private func closeResolvedForm(_ form: OCFormRequest) {
+        if chatClient.pendingForm?.id == form.id, chatClient.pendingForm?.owner == form.owner {
+            chatClient.pendingForm = nil
+            chatClient.showFormSheet = false
+        }
+        activeForm = nil
     }
 
     private func cancelForm(_ form: OCFormRequest) async {

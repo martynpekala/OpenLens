@@ -660,6 +660,7 @@ enum ScreenshotFixtures {
         guard isEnabled, let scenario = ProcessInfo.processInfo.arguments
             .first(where: { $0.hasPrefix("SCREENSHOT_CONDITIONAL_FORM=") })?
             .split(separator: "=").last else { return standardScreenshotForm }
+        if scenario == "choice" { return choiceScreenshotForm }
         let enabled = scenario == "active"
         let predicate = scenario == "unsupported" ? "future" : "eq"
         let releaseProperties = scenario == "optional"
@@ -686,6 +687,25 @@ enum ScreenshotFixtures {
         }
         return form
     }
+
+    private static let choiceScreenshotForm: OCFormRequest = {
+        let wire = #"""
+        {"id":"form-screenshot-1","sessionID":"session-screenshot-1",
+         "title":"Which branch should I **release** from?","fields":[
+          {"key":"branch","type":"string","required":true,"custom":true,
+           "description":"Both pass CI. `main` has the reviewed changes.",
+           "options":[
+             {"value":"main","label":"`main`","description":"Reviewed and ready to ship"},
+             {"value":"release/2.4","label":"`release/2.4`","description":"Hotfixes only"},
+             {"value":"wait","label":"Wait for review","description":"Ask me again tomorrow"}
+           ]}
+         ]}
+        """#
+        guard let form = try? JSONDecoder().decode(OCFormRequest.self, from: Data(wire.utf8)) else {
+            preconditionFailure("Choice screenshot form must decode.")
+        }
+        return form
+    }()
 
     private static let standardScreenshotForm: OCFormRequest = {
         let data = Data(#"""

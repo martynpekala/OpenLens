@@ -293,7 +293,8 @@ struct ChatView: View {
                     onCancel: {
                         chatClient.cancelForm()
                     },
-                    isSubmitting: chatClient.isResolvingForm
+                    isSubmitting: chatClient.isResolvingForm,
+                    submissionError: chatClient.formSubmissionError
                 )
                 .presentationDetents(ScreenshotFixtures.showsConditionalForm ? [.large] : [.medium, .large])
                 .interactiveDismissDisabled(chatClient.isResolvingForm)
