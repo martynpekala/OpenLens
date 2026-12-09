@@ -450,7 +450,7 @@ final class SavedConnectionsStore {
 
     private static let localNetworkSuffixes = [".local", ".lan", ".localdomain", ".home.arpa"]
 
-    nonisolated private static func hostDisplayName(_ hostname: String?) -> String? {
+    nonisolated static func hostDisplayName(_ hostname: String?) -> String? {
         guard var name = hostname?.trimmingCharacters(in: .whitespacesAndNewlines) else { return nil }
         while name.hasSuffix(".") { name.removeLast() }
         if let suffix = localNetworkSuffixes.first(where: { name.lowercased().hasSuffix($0) }) {

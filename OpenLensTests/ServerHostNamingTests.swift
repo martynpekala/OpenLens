@@ -78,4 +78,14 @@ struct ServerHostNamingTests {
 
         #expect(store.connections.first { $0.id == second.id }?.displayName == "studio (port 443)")
     }
+
+    @Test @MainActor func connectedServerLabelUsesHostName() throws {
+        let client = OpenCodeClient(baseURL: try #require(URL(string: "https://abc.opentunnel.xyz")))
+        let connection = ConnectionManager(
+            testClient: client,
+            capabilities: .v2(OCV2ServerInfo(version: "2.4.6", hostname: "MBP-Martyn.lan"))
+        )
+
+        #expect(connection.serverHostDisplay == "MBP-Martyn")
+    }
 }
