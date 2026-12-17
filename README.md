@@ -120,10 +120,12 @@ keep the computer, OpenCode background service, and its tunnel running.
 Run the main verification command from the repository root:
 
 ```bash
-./scripts/test-ios.sh
+xcodegen generate
+xcodebuild test -project OpenLens.xcodeproj -scheme OpenLens \
+  -destination 'platform=iOS Simulator,name=iPhone 18 Pro' CODE_SIGNING_ALLOWED=NO
 ```
 
-See [CONTRIBUTING.md](CONTRIBUTING.md#verification) for Python 3/tool requirements, simulator selection, focused test runs, time limits, and recovery logs.
+See [CONTRIBUTING.md](CONTRIBUTING.md#verification) for simulator selection and focused test runs.
 
 ## Contributing
 

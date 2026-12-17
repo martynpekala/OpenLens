@@ -51,7 +51,7 @@ Ticket 07 wymaga przed implementacją potwierdzenia semantyki parametru `search`
 
 Testy zachowania przez publiczne akcje ChatClient i istniejących usług z podstawionym HTTP/SSE. Bez manualnych i automatycznych kontroli UI, screenshot acceptance i testów na żywym serwerze/tunelu. Każdy ticket nadal obejmuje implementację właściwego interfejsu produktu.
 
-Po zmianach app/widget/test używać `./scripts/test-ios.sh`; iteracje można zawężać, końcowy przebieg obejmuje pełną suite. Symulator hostuje testy aplikacji.
+Po zmianach app/widget/test używać `xcodebuild test` (polecenie w CONTRIBUTING.md); iteracje można zawężać przez `-only-testing:`, końcowy przebieg obejmuje pełną suite. Symulator hostuje testy aplikacji.
 
 ## Relacja do wcześniejszego backlogu
 

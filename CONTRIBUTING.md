@@ -31,29 +31,19 @@ The repository also includes additional architecture notes in `AGENTS.md` and `.
 
 ## Verification
 
-Run the main app tests from the repository root using Python 3, XcodeGen, and the selected Xcode command-line tools:
+Run the main app tests from the repository root using XcodeGen and the selected Xcode command-line tools:
 
 ```bash
-./scripts/test-ios.sh
+xcodegen generate
+xcodebuild test -project OpenLens.xcodeproj -scheme OpenLens \
+  -destination 'platform=iOS Simulator,name=iPhone 18 Pro' CODE_SIGNING_ALLOWED=NO
 ```
 
-The script generates the project, builds for testing, and runs the full suite on the local `iPhone 18 Pro` (`3FF30CD5-BEE0-46D5-BAB0-D9175B154824`). To use another installed simulator, pass `--simulator <UDID>` from `xcrun simctl list devices`.
+To use another installed simulator, change the destination (list them with `xcrun simctl list devices`), for example `-destination 'platform=iOS Simulator,id=<UDID>'`.
 
-For focused iteration:
+For focused iteration, add `-only-testing:OpenLensTests/V2SessionInboxTests` to the `xcodebuild test` command.
 
-```bash
-./scripts/test-ios.sh --only-testing OpenLensTests/V2SessionInboxTests
-# Reuse this build only while the source remains unchanged:
-./scripts/test-ios.sh --skip-build --only-testing OpenLensTests/V2SessionInboxTests
-```
-
-Finish verification with a full-suite run. Keep Xcode's test action idle on the selected simulator while the script runs. A lock per simulator prevents overlapping script runs across agents, terminals, and worktrees; it releases automatically when the runner exits.
-
-The default limits are 600 seconds for project generation/building, 90 seconds per simulator operation, and 120 seconds per test invocation. Override them with `--build-timeout`, `--simulator-timeout`, or `--test-timeout` followed by seconds. The limits cover the entire command, including application launch. On timeout or interruption, the script stops its own command process group.
-
-An application launch failure or a timeout before tests begin triggers a simulator shutdown, a wait for boot readiness, and one retry without rebuilding. Assertion failures and timeouts after tests begin fail verification immediately. A second startup failure also fails verification. Successful runs leave the simulator booted.
-
-Each run prints its directory under `build/test-runs/`, containing command logs and a separate `.xcresult` bundle for each test attempt when Xcode produces one. Preserve the first attempt when reporting recovery or failure. This directory is ignored by Git. Run `./scripts/test-ios.sh --help` for all options.
+Finish verification with a full-suite run. Keep Xcode's test action idle on the selected simulator while the command runs. Add `-resultBundlePath build/TestResults.xcresult` to keep a result bundle; `build/` is ignored by Git. CI (`.github/workflows/ci.yml`) runs the same steps on every pull request.
 
 ## Pull Requests
 
