@@ -320,3 +320,16 @@ Commits: `85972ec` on `chat-text-size`.
 - Not done: global MCP forms keep the full form so their workspace notice stays visible. The server's error is shown below the form, not mapped to a specific field. A choice question next to other fields keeps Submit.
 
 Verification: Swift Testing in `OneTapFormAnswerTests` (one-tap rules, custom answers, validation error, answered elsewhere, error classification, changed schemas) through `InteractiveFormSafety` and `ChatClient.respondToForm` with a stubbed HTTP transport, plus the full suite via `./scripts/test-ios.sh` (767 tests). Screenshots of a choice question and a custom answer are from screenshot mode (`SCREENSHOT_FORM_SHEET SCREENSHOT_CONDITIONAL_FORM=choice`), not a live server; they are in `.scratch/opencode-v2-4-server-features/screenshots/`.
+
+## v2.4-features/15 and next-workflows/07: Search sessions by title
+
+Commits: `38056c4` on `session-search`.
+
+- The Sessions screen has a search field. On a v2 server, typing waits 300 ms and then asks the server (`GET /api/session?search=`) across every directory, root sessions only, newest first. Results page through the server cursor with a Show More row that loads the next page as it scrolls into view.
+- Clearing the field restores the normal grouped list. A newer query cancels the one in flight, so a late response never replaces newer results.
+- The server treats `%` and `_` as wildcards and older v2 servers may ignore `search`. Every result is narrowed to a literal, case- and diacritic-insensitive title match, so `50%` finds only titles containing `50%`. Pages that filter to nothing are skipped until a match or the end.
+- Empty results, a failed search (with Try Again) and a v1 server are distinct. On v1 the field filters the loaded sessions locally.
+- Scope is titles only, not message text.
+- Not done: the archived filter (v2.4-features/05) is not applied yet. No screenshot or live-server check; the behaviour is covered by Swift Testing on the HTTP boundary.
+
+Verification: `OpenCodePaginationTests` (query parameters, cursor paging, literal narrowing) and the full suite via `./scripts/test-ios.sh`.
