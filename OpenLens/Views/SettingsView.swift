@@ -17,8 +17,34 @@ struct SettingsView: View {
     @AppStorage(AppPreferenceKeys.autoReconnect) private var autoReconnect = true
     @AppStorage(AppPreferenceKeys.hapticsEnabled) private var hapticsEnabled = true
     @AppStorage(AppPreferenceKeys.liveActivitiesEnabled) private var liveActivitiesEnabled = true
+    @AppStorage(AppPreferenceKeys.chatTextScale) private var chatTextScale = ChatTextScale.defaultValue
     private let accentColor = AccentColorPreference.shared
     @AppStorage(FeatureFlags.debugFeaturesKey) private var debugFeaturesEnabled = FeatureFlags.debugFeaturesDefault
+
+    private var chatTextSizeRow: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text(AppText.settingsChatTextSize)
+                Spacer()
+                Text(ChatTextScale.percentLabel(chatTextScale))
+                    .foregroundStyle(.secondary)
+                    .monospacedDigit()
+            }
+            Slider(value: $chatTextScale, in: ChatTextScale.range, step: ChatTextScale.step) {
+                Text(AppText.settingsChatTextSize)
+            } minimumValueLabel: {
+                Image(systemName: "textformat.size.smaller")
+            } maximumValueLabel: {
+                Image(systemName: "textformat.size.larger")
+            }
+            .tint(Color.appUserAccent)
+            .accessibilityValue(ChatTextScale.percentLabel(chatTextScale))
+            Text(AppText.settingsChatTextSizePreview)
+                .font(.system(size: 16 * ChatTextScale.clamped(chatTextScale)))
+                .foregroundStyle(.secondary)
+        }
+        .padding(.vertical, 4)
+    }
 
     var body: some View {
         Form {
@@ -49,6 +75,7 @@ struct SettingsView: View {
                         accentColor.reset()
                     }
                 }
+                chatTextSizeRow
             }
 
             Section {

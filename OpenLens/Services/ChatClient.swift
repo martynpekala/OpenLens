@@ -296,10 +296,16 @@ final class ChatClient: SSEEventHandlerDelegate {
     /// Pending v2 form. Forms are distinct from legacy questions because their
     /// field values and cancellation operation are session-scoped.
     var pendingForm: OCFormRequest? {
-        didSet { syncLiveActivityPendingUserResponse() }
+        didSet {
+            if oldValue?.id != pendingForm?.id { formSubmissionError = nil }
+            syncLiveActivityPendingUserResponse()
+        }
     }
     var showFormSheet: Bool = false
     var isResolvingForm: Bool = false
+    /// The server's reason for rejecting the last answer to the pending form,
+    /// shown next to the form while its input stays as the user left it.
+    var formSubmissionError: String?
     var isRecordingStream: Bool = false
 
     /// Active todo list from the server (updated via `todo.updated` SSE event).
@@ -951,6 +957,8 @@ final class ChatClient: SSEEventHandlerDelegate {
     @ObservationIgnored private let questionService: QuestionService?
     @ObservationIgnored private let connection: ConnectionManager?
     @ObservationIgnored private let savedConnectionsStore: SavedConnectionsStore?
+    /// Background jobs, refreshed from job events and stream reconnects.
+    @ObservationIgnored var backgroundJobs: BackgroundJobsService?
     @ObservationIgnored private let recordedReplayStore: RecordedReplayStore?
 
     var isRecordedReplayMode: Bool { recordedReplay != nil }
@@ -4607,12 +4615,17 @@ final class ChatClient: SSEEventHandlerDelegate {
         }
         sseClient.onSynchronizationGap = { [weak self] _ in
             self?.synchronizeCurrentSessionFromServer()
+            self?.refreshBackgroundJobs()
         }
     }
 
     /// Routes one event from the session stream. Reconcile and inbox-change
     /// events trigger authoritative reads for the open session only.
     func receiveStreamEvent(_ inboundEvent: SSEInboundEvent) {
+        if case .raw(let event) = inboundEvent, event.type == "experimental.job.updated" {
+            refreshBackgroundJobs()
+            return
+        }
         if usesV2SessionAPI, case .cold(.sessionUpdated(let update), _) = inboundEvent,
            let update, update.sessionID == currentSession?.id,
            let directory = update.update?.directory, directory != currentSession?.directory {
@@ -4646,6 +4659,11 @@ final class ChatClient: SSEEventHandlerDelegate {
            let update, update.sessionID == currentSession?.id, update.refreshesTranscript {
             synchronizeCurrentSessionFromServer()
         }
+    }
+
+    private func refreshBackgroundJobs() {
+        guard let backgroundJobs else { return }
+        Task { await backgroundJobs.jobsDidChange() }
     }
 
     // MARK: - Stream Recording
@@ -4930,6 +4948,7 @@ final class ChatClient: SSEEventHandlerDelegate {
         }
 
         isResolvingForm = true
+        formSubmissionError = nil
         Task {
             defer { isResolvingForm = false }
             do {
@@ -4938,9 +4957,22 @@ final class ChatClient: SSEEventHandlerDelegate {
                 pendingForm = nil
                 showFormSheet = false
             } catch {
-                errorMessage = "\(failureMessage): \(error.localizedDescription)"
-                showFormSheet = true
-                startInteractiveRequestTimeout()
+                switch OCFormReplyFailure(error) {
+                case .settledElsewhere:
+                    // Answered or cancelled from another client: nothing left to do.
+                    guard pendingForm?.id == form.id else { return }
+                    pendingForm = nil
+                    showFormSheet = false
+                case .invalidAnswer(let message):
+                    guard pendingForm?.id == form.id else { return }
+                    formSubmissionError = message
+                    showFormSheet = true
+                    startInteractiveRequestTimeout()
+                case .other:
+                    errorMessage = "\(failureMessage): \(error.localizedDescription)"
+                    showFormSheet = true
+                    startInteractiveRequestTimeout()
+                }
             }
         }
     }

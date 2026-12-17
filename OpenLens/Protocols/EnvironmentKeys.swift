@@ -29,6 +29,13 @@ private struct SessionsServiceKey: EnvironmentKey {
     }()
 }
 
+private struct BackgroundJobsServiceKey: EnvironmentKey {
+    static let defaultValue: BackgroundJobsService = {
+        let conn = ConnectionManager()
+        return BackgroundJobsService(connection: conn)
+    }()
+}
+
 private struct MessagesServiceKey: EnvironmentKey {
     static let defaultValue: MessagesService = {
         let conn = ConnectionManager()
@@ -116,6 +123,11 @@ extension EnvironmentValues {
     var sessionsService: SessionsService {
         get { self[SessionsServiceKey.self] }
         set { self[SessionsServiceKey.self] = newValue }
+    }
+
+    var backgroundJobs: BackgroundJobsService {
+        get { self[BackgroundJobsServiceKey.self] }
+        set { self[BackgroundJobsServiceKey.self] = newValue }
     }
 
     var messagesService: MessagesService {

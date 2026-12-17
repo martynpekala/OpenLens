@@ -177,6 +177,7 @@ struct OpenLensApp: App {
     private let liveActivity: LiveActivityManager
     private let sessionsService: SessionsService
     private let messagesService: MessagesService
+    private let backgroundJobsService: BackgroundJobsService
     private let providersService: ProvidersService
     private let questionService: QuestionService
     private let reviewService: ReviewService
@@ -328,6 +329,12 @@ struct OpenLensApp: App {
 
         let sessions = SessionsService(connection: connection)
         let messages = MessagesService(connection: connection)
+        let backgroundJobs = BackgroundJobsService(connection: connection)
+        #if DEBUG
+        if ScreenshotFixtures.showsBackgroundJobs {
+            backgroundJobs.showScreenshotJobs(ScreenshotFixtures.backgroundJobs, sessionID: ScreenshotFixtures.defaultSessionID)
+        }
+        #endif
         let providers = ProvidersService(connection: connection)
         let questions = QuestionService(connection: connection)
         let review = ReviewService(connection: connection)
@@ -346,6 +353,7 @@ struct OpenLensApp: App {
         self.liveActivity = liveActivity
         self.sessionsService = sessions
         self.messagesService = messages
+        self.backgroundJobsService = backgroundJobs
         self.providersService = providers
         self.questionService = questions
         self.reviewService = review
@@ -381,7 +389,7 @@ struct OpenLensApp: App {
             }
             self._chatClient = State(initialValue: demoClient)
         } else {
-            self._chatClient = State(initialValue: ChatClient(
+            let chatClient = ChatClient(
                 connection: connection,
                 liveActivity: liveActivity,
                 sessionsService: sessions,
@@ -390,7 +398,9 @@ struct OpenLensApp: App {
                 questionService: questions,
                 savedConnectionsStore: savedConnections,
                 recordedReplayStore: recordedReplayStore
-            ))
+            )
+            chatClient.backgroundJobs = backgroundJobs
+            self._chatClient = State(initialValue: chatClient)
         }
 
         if streamStressModeEnabled {
@@ -505,6 +515,7 @@ struct OpenLensApp: App {
             .environment(\.savedConnections, savedConnectionsStore)
             .environment(\.sessionsService, sessionsService)
             .environment(\.messagesService, messagesService)
+            .environment(\.backgroundJobs, backgroundJobsService)
             .environment(\.providersService, providersService)
             .environment(\.questionService, questionService)
             .environment(\.reviewService, reviewService)

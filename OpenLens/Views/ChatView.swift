@@ -23,13 +23,16 @@ struct ChatView: View {
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.connection) private var connection
     @Environment(\.workspaceService) private var workspaceService
+    @Environment(\.backgroundJobs) private var backgroundJobs
     @Environment(\.chatEasterEgg) private var chatEasterEgg
     @Environment(AppRouter.self) private var router: AppRouter?
     @AppStorage(FeatureFlags.debugFeaturesKey) private var debugFeaturesEnabled: Bool = FeatureFlags.debugFeaturesDefault
+    @AppStorage(AppPreferenceKeys.chatTextScale) private var chatTextScale = ChatTextScale.defaultValue
 
     @State private var showModelPicker = false
     @State private var showContextStatus = false
     @State private var showSessionSummary = false
+    @State private var showBackgroundJobs = false
     @State private var showTodoList = false
     @State private var availableSlashActions: [WorkspaceSlashActionItem] = []
     @State private var selectedSlashAction: WorkspaceSlashActionItem?
@@ -96,6 +99,7 @@ struct ChatView: View {
             .environment(\.chatSkillIDs, availableSkills.map(\.id))
             .environment(\.chatSessionDirectory, chatClient.sessionDirectory)
             .environment(\.openChildSession, openChildSessionAction)
+            .environment(\.chatTextScale, ChatTextScale.clamped(chatTextScale))
 
             if let error = chatClient.presentedError {
                 HStack(spacing: 8) {
@@ -237,6 +241,16 @@ struct ChatView: View {
         .sheet(isPresented: $showSessionSummary) {
             SessionSummarySheet(chatClient: chatClient)
         }
+        .sheet(isPresented: $showBackgroundJobs) {
+            if let sessionID = chatClient.currentSession?.id {
+                BackgroundJobsSheet(sessionID: sessionID, openChildSession: openChildSessionAction)
+            }
+        }
+        .task(id: chatClient.currentSession?.id) {
+            guard connection.serverCapabilities?.protocolVersion == .v2,
+                  let sessionID = chatClient.currentSession?.id else { return }
+            await backgroundJobs.refresh(sessionID: sessionID)
+        }
         .sheet(isPresented: $showContextStatus) {
             if chatClient.showsActiveContext || ScreenshotFixtures.showsActiveContextButton {
                 SessionActiveContextView(chatClient: chatClient)
@@ -279,7 +293,8 @@ struct ChatView: View {
                     onCancel: {
                         chatClient.cancelForm()
                     },
-                    isSubmitting: chatClient.isResolvingForm
+                    isSubmitting: chatClient.isResolvingForm,
+                    submissionError: chatClient.formSubmissionError
                 )
                 .presentationDetents(ScreenshotFixtures.showsConditionalForm ? [.large] : [.medium, .large])
                 .interactiveDismissDisabled(chatClient.isResolvingForm)
@@ -601,6 +616,9 @@ struct ChatView: View {
                     todoChip
                 }
                 HStack(alignment: .center, spacing: 6) {
+                if backgroundJobsCount > 0 {
+                    backgroundJobsChip
+                }
                 if chatClient.supportsSessionSummary, !chatClient.messages.isEmpty {
                     sessionSummaryChip
                 }
@@ -642,6 +660,34 @@ struct ChatView: View {
         .padding(.horizontal, 16)
         .padding(.top, 8)
         .padding(.bottom, 2)
+    }
+
+    private var backgroundJobsCount: Int {
+        guard let sessionID = chatClient.currentSession?.id else { return 0 }
+        return backgroundJobs.runningCount(for: sessionID)
+    }
+
+    private var backgroundJobsChip: some View {
+        Button {
+            showBackgroundJobs = true
+        } label: {
+            HStack(alignment: .center, spacing: 4) {
+                Image(systemName: "gearshape.2")
+                    .font(.system(size: 11, weight: .medium))
+                    .symbolEffect(.rotate, options: .repeat(.continuous))
+                Text(AppText.backgroundJobsRunning(backgroundJobsCount))
+                    .font(.system(size: 12, weight: .medium))
+                    .monospacedDigit()
+            }
+            .foregroundStyle(secondaryTextColor)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 5)
+            .chatModeChipChrome(visualMode)
+        }
+        .buttonStyle(.plain)
+        .alignmentGuide(VerticalAlignment(ModelControlAlignment.self)) { $0[VerticalAlignment.center] }
+        .accessibilityLabel(AppText.backgroundJobsRunningLabel(backgroundJobsCount))
+        .accessibilityIdentifier("background-jobs")
     }
 
     private var sessionSummaryChip: some View {

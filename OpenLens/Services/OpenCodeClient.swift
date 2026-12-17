@@ -326,6 +326,42 @@ actor OpenCodeClient {
         }
     }
 
+    // MARK: - Background Jobs
+
+    /// Background jobs, optionally for one session and its descendants. Returns
+    /// nil when the server has no jobs endpoint (v1, or a v2 server before 2.3).
+    func listJobs(
+        sessionID: String? = nil,
+        descendants: Bool = false,
+        status: String? = nil
+    ) async throws -> [OCV2Job]? {
+        guard usesV2 else { return nil }
+        var queryItems: [URLQueryItem] = []
+        if let sessionID { queryItems.append(URLQueryItem(name: "sessionID", value: sessionID)) }
+        if descendants { queryItems.append(URLQueryItem(name: "descendants", value: "true")) }
+        if let status { queryItems.append(URLQueryItem(name: "status", value: status)) }
+        do {
+            let response: OCV2Envelope<[OCV2LossyJob]> = try await getV2(
+                "/api/experimental/job", queryItems: queryItems, includesLocation: false
+            )
+            return response.data.compactMap(\.job)
+        } catch {
+            // A structured error (such as SessionNotFoundError) stays a failure.
+            if case OpenCodeError.httpError(let status) = error, [404, 405, 501].contains(status) { return nil }
+            throw error
+        }
+    }
+
+    /// Asks the server to cancel a background job.
+    func cancelJob(id: String) async throws {
+        guard usesV2 else { throw OpenCodeError.invalidPayload("Background jobs require OpenCode v2") }
+        try await sendV2RequestDiscardingResponse(
+            method: "POST",
+            path: "/api/experimental/job/\(id)/cancel",
+            includesLocation: false
+        )
+    }
+
     func listMessages(sessionID: String, limit: Int? = nil) async throws -> [OCMessageWithParts] {
         try await listTranscript(sessionID: sessionID, limit: limit).compactMap { entry in
             guard case .message(let message) = entry else { return nil }

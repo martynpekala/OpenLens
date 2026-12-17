@@ -5,6 +5,23 @@ enum ScreenshotFixtures {
         showsContextUsage || opensActiveContext || (isEnabled && ProcessInfo.processInfo.arguments.contains("SCREENSHOT_ACTIVE_CONTEXT_BUTTON"))
     }
 
+    static var showsBackgroundJobs: Bool {
+        isEnabled && ProcessInfo.processInfo.arguments.contains("SCREENSHOT_BACKGROUND_JOBS")
+    }
+
+    /// Background jobs of the default session, started a few minutes ago.
+    static var backgroundJobs: [OCV2Job] {
+        let now = Date().timeIntervalSince1970 * 1000
+        let json = """
+        [
+          {"kind":"subagent","id":"job_explore","sessionID":"\(defaultSessionID)","status":"running","title":"Explore","time":{"started":\(now - 4 * 60_000)},"childSessionID":"session-screenshot-2","agent":"explore","description":"Map the release scripts"},
+          {"kind":"shell","id":"job_tests","sessionID":"\(defaultSessionID)","status":"running","title":"Run tests","time":{"started":\(now - 95_000)},"shellID":"sh_1","command":"./scripts/test-ios.sh"},
+          {"kind":"image","id":"job_icon","sessionID":"\(defaultSessionID)","status":"completed","title":"App icon draft","time":{"started":\(now - 9 * 60_000),"completed":\(now - 8 * 60_000 - 12_000)},"path":"icon.png","model":"gpt-image-1"}
+        ]
+        """
+        return (try? JSONDecoder().decode([OCV2Job].self, from: Data(json.utf8))) ?? []
+    }
+
     static var showsContextUsage: Bool {
         isEnabled && ProcessInfo.processInfo.arguments.contains("SCREENSHOT_CONTEXT_USAGE")
     }
@@ -643,6 +660,7 @@ enum ScreenshotFixtures {
         guard isEnabled, let scenario = ProcessInfo.processInfo.arguments
             .first(where: { $0.hasPrefix("SCREENSHOT_CONDITIONAL_FORM=") })?
             .split(separator: "=").last else { return standardScreenshotForm }
+        if scenario == "choice" { return choiceScreenshotForm }
         let enabled = scenario == "active"
         let predicate = scenario == "unsupported" ? "future" : "eq"
         let releaseProperties = scenario == "optional"
@@ -669,6 +687,25 @@ enum ScreenshotFixtures {
         }
         return form
     }
+
+    private static let choiceScreenshotForm: OCFormRequest = {
+        let wire = #"""
+        {"id":"form-screenshot-1","sessionID":"session-screenshot-1",
+         "title":"Which branch should I **release** from?","fields":[
+          {"key":"branch","type":"string","required":true,"custom":true,
+           "description":"Both pass CI. `main` has the reviewed changes.",
+           "options":[
+             {"value":"main","label":"`main`","description":"Reviewed and ready to ship"},
+             {"value":"release/2.4","label":"`release/2.4`","description":"Hotfixes only"},
+             {"value":"wait","label":"Wait for review","description":"Ask me again tomorrow"}
+           ]}
+         ]}
+        """#
+        guard let form = try? JSONDecoder().decode(OCFormRequest.self, from: Data(wire.utf8)) else {
+            preconditionFailure("Choice screenshot form must decode.")
+        }
+        return form
+    }()
 
     private static let standardScreenshotForm: OCFormRequest = {
         let data = Data(#"""

@@ -17,6 +17,7 @@ struct MessageBubbleView: View {
     @Environment(\.chatEasterEgg) private var chatEasterEgg
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.openChildSession) private var openChildSession
+    @Environment(\.chatTextScale) private var textScale
 
     init(
         message: ChatMessage,
@@ -132,7 +133,7 @@ struct MessageBubbleView: View {
             }
             if !message.content.isEmpty || (message.imageAttachments.isEmpty && message.fileAttachments.isEmpty) {
                 SkillMentionText(text: message.content, chipStyle: isRetroChat ? .retro : .standard(.appUserOnAccent))
-                    .font(isRetroChat ? RetroChatStyle.bodyFont : .system(size: 16))
+                    .font(isRetroChat ? RetroChatStyle.bodyFont : .system(size: 16 * textScale))
                     .foregroundStyle(isRetroChat ? RetroChatStyle.ink : Color.appUserOnAccent)
                     .padding(.horizontal, isRetroChat ? 14 : 16)
                     .padding(.vertical, isRetroChat ? 10 : 11)
@@ -240,12 +241,12 @@ struct MessageBubbleView: View {
             if let projection, message.isStreaming {
                 StreamingAssistantTextView(
                     projection: projection,
-                    font: isRetroChat ? RetroChatStyle.bodyFont : .system(size: 16),
+                    font: isRetroChat ? RetroChatStyle.bodyFont : .system(size: 16 * textScale),
                     color: isRetroChat ? RetroChatStyle.ink : Color.appPrimary
                 )
             } else if message.isStreaming {
                 Text(text)
-                    .font(isRetroChat ? RetroChatStyle.bodyFont : .system(size: 16))
+                    .font(isRetroChat ? RetroChatStyle.bodyFont : .system(size: 16 * textScale))
                     .foregroundStyle(isRetroChat ? RetroChatStyle.ink : Color.appPrimary)
             } else {
                 DeferredMarkdownTextView(
@@ -309,13 +310,13 @@ struct MessageBubbleView: View {
             if let projection, message.isStreaming {
                 StreamingAssistantTextView(
                     projection: projection,
-                    font: isRetroChat ? RetroChatStyle.smallFont : .system(size: 12, design: .monospaced),
+                    font: isRetroChat ? RetroChatStyle.smallFont : .system(size: 12 * textScale, design: .monospaced),
                     color: isRetroChat ? RetroChatStyle.mutedInk : Color.appSecondary
                 )
             } else {
                 DeferredReasoningTextView(
                     text: text,
-                    font: isRetroChat ? RetroChatStyle.smallFont : .system(size: 12, design: .monospaced),
+                    font: isRetroChat ? RetroChatStyle.smallFont : .system(size: 12 * textScale, design: .monospaced),
                     color: isRetroChat ? RetroChatStyle.mutedInk : Color.appSecondary,
                     usesRetroTypography: isRetroChat
                 )
@@ -328,7 +329,7 @@ struct MessageBubbleView: View {
     private func streamingTextBubble(_ projection: ChatMessage.StreamingTextProjection) -> some View {
         StreamingAssistantTextView(
             projection: projection,
-            font: isRetroChat ? RetroChatStyle.bodyFont : .system(size: 16),
+            font: isRetroChat ? RetroChatStyle.bodyFont : .system(size: 16 * textScale),
             color: isRetroChat ? RetroChatStyle.ink : Color.appPrimary
         )
         .padding(.horizontal, showsTranscriptStyleAssistantContent ? 0 : 16)

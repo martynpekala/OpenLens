@@ -3,6 +3,7 @@ import Foundation
 enum AppPreferenceKeys {
     static let accentColor = "accentColor"
     static let autoReconnect = "autoReconnect"
+    static let chatTextScale = "chatTextScale"
     static let hapticsEnabled = "hapticsEnabled"
     static let liveActivitiesEnabled = "liveActivitiesEnabled"
     static let quickModelAssignments = "quickModelAssignments"

@@ -116,6 +116,28 @@ nonisolated enum InteractiveFormSafety {
         return active
     }
 
+    /// The field of a form that is a single-choice question, answered with
+    /// one tap: one visible, supported string field that offers options. Forms
+    /// with more fields, multiple choice or free text keep the Submit button.
+    /// Global MCP forms keep the full form so their workspace notice stays visible.
+    static func oneTapChoiceField(for request: OCFormRequest) -> OCFormField? {
+        guard !request.isGlobal, !request.hasUnsupportedFields else { return nil }
+        let visible = request.fields.filter { !$0.hidden }
+        guard visible.count == 1, let field = visible.first,
+              field.kind == .string, field.isSupported, !field.options.isEmpty,
+              field.conditions?.isEmpty == true
+        else { return nil }
+        return field
+    }
+
+    /// The reply for a one-tap choice or custom answer, or nil when the server's
+    /// rules would reject it (for example a custom answer the question forbids).
+    static func oneTapAnswer(_ value: String, for field: OCFormField, in request: OCFormRequest) -> [String: OCFormValue]? {
+        let text = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return nil }
+        return submissionAnswer([field.key: .string(text)], for: request)
+    }
+
     /// Services drop only known inactive fields. Unknown keys and unsupported
     /// forms still fail rather than becoming a guessed, superficially valid reply.
     static func submissionAnswer(_ answer: [String: OCFormValue], for request: OCFormRequest) -> [String: OCFormValue]? {
@@ -298,5 +320,29 @@ nonisolated enum InteractiveFormSafety {
 
     private static func fits(_ value: String, maximumBytes: Int) -> Bool {
         value.utf8.count <= maximumBytes
+    }
+}
+
+/// How the server refused an answer or cancellation of a v2 form.
+nonisolated enum OCFormReplyFailure: Equatable {
+    /// Answered, cancelled or removed from another client: close it quietly.
+    case settledElsewhere
+    /// The server rejected the answer; show its reason next to the form.
+    case invalidAnswer(String)
+    case other
+
+    init(_ error: Error) {
+        guard case OpenCodeError.apiError(_, let payload) = error else {
+            self = .other
+            return
+        }
+        switch payload.tag {
+        case "FormAlreadySettledError", "FormNotFoundError":
+            self = .settledElsewhere
+        case "FormInvalidAnswerError":
+            self = .invalidAnswer(payload.message?.nilIfBlank ?? AppText.formAnswerRejected)
+        default:
+            self = .other
+        }
     }
 }

@@ -281,3 +281,42 @@ Commits: `4c78f85` on `feature/opencode-v2-next-workflows-stage-1`, including th
 - A failed regeneration keeps the previous result and shows the error. A result that arrives after you switch sessions stays with the session that asked for it. The sheet labels the text as model output with token cost, not session status.
 
 Verification for the four entries above: Swift Testing through public ChatClient/service actions with injected HTTP transports (`OpenCodeV2PermissionTests`, `V2ChildSessionNavigationTests`, `RepositoryFileSearchTests`, `V2SessionSummaryTests`), plus the full suite via `./scripts/test-ios.sh` on the local iPhone 18 Pro simulator (`49C08F47-0325-4C9E-A7FE-7AD7016CBEBD`; the UUID configured in the script does not exist on this machine). Per the approved scope, no UI automation, screenshots or live OpenCode server checks were run.
+
+## v2.4-features/10: Name saved servers after their host
+
+Commits: `f34e6da` and `5a34ede` on `chat-text-size`.
+
+- A server saved for the first time, by QR pairing, Bonjour or manual entry, is named after the computer it runs on, from `ServerInfo.hostname` (OpenCode 2.4+). Local network suffixes `.local`, `.lan`, `.localdomain` and `.home.arpa` are trimmed.
+- A second server on the same host is told apart by its port, for example `studio (port 4097)`.
+- Servers saved before this change and servers without `hostname` (older v2, v1) keep showing their address. The address suggestion row shows the name with the address and username beneath it.
+- The server capsule above the sessions list shows the same name; for a server saved earlier it shows the machine name the server reports, falling back to `host:port`.
+- Not done: the app has no way to rename a saved server, so "the user can still rename it" and the matching test are still open.
+
+Verification: Swift Testing in `ServerHostNamingTests` through the public `OCV2ServerInfo` decoding and `SavedConnectionsStore` API, plus the full suite via `./scripts/test-ios.sh`. No screenshots or live-server pairing were run.
+
+## v2.4-features/02: See and cancel background jobs
+
+Commits: `4957723` on `chat-text-size`.
+
+- The open chat shows **N running** next to the model picker when the session or its child sessions have running background jobs (shell commands, subagents, image and video generation, Code Mode). It uses OpenCode's experimental `GET /api/experimental/job?sessionID=&descendants=true`.
+- Tapping it opens **Background Jobs**: kind, command or title, how long it has been running (or how long it ran and how it ended), running jobs first. A subagent job has **Open conversation**, which opens its child session.
+- **Cancel** asks for confirmation, ignores a second tap while it runs, then shows what the server did: cancelled, already ended (not a failed cancel), still stopping (resolved when the job ends) or the error.
+- The list refreshes on `experimental.job.updated` and after the event stream reconnects. A late response stays with the session that asked for it, and state from a previous server is dropped.
+- Sessions that own a running job keep the working marker in the session list, from a server-wide `status=running` query in the list's status refresh.
+- Unknown job kinds are listed generically, and a malformed job is skipped without hiding the others. A server without the endpoint hides the indicator and is not asked again on that connection. "Unsupported", a failure and an empty list are separate states, and a transient failure keeps the list already loaded.
+- Not done: no separate server-wide jobs screen. A shell job running inside a child session marks the child in the session list, not its parent. The chip reads "N running"; the full "N jobs running in background" is its accessibility label.
+
+Verification: Swift Testing in `BackgroundJobsServiceTests` (13 tests) through the service, `OpenCodeClient` and `ChatClient.receiveStreamEvent` with a stubbed HTTP transport, plus the full suite via `./scripts/test-ios.sh` (758 tests). Screenshots of the indicator, the list and the cancel confirmation are from screenshot mode (`SCREENSHOT_BACKGROUND_JOBS`), not a live server; they are in `.scratch/opencode-v2-4-server-features/screenshots/`.
+
+## v2.4-features/12: Answer agent questions with one tap
+
+Commits: `85972ec` on `chat-text-size`.
+
+- A form with a single choice question (one visible string field with options) shows each option as a button that answers immediately. There is no Submit button. Forms with more fields, multiple choice or free text keep Submit.
+- **Other…** opens a text field with **Send** when the question allows a custom answer (`custom: true`), and is hidden otherwise.
+- The question, its description and the option labels and descriptions use the chat's Markdown renderer and its text size setting, in chat and in Inbox.
+- When the server rejects an answer (`FormInvalidAnswerError`), its message appears below the form and the form stays open with the input kept. A form already answered, cancelled or removed from another client (`FormAlreadySettledError`, `FormNotFoundError`) closes without an error, in chat and in Inbox.
+- The 2026-12 form schemas (`Form.*_1`) are structural copies with no wire change, so decoding needed no change. Unknown field types still show the generic fallback.
+- Not done: global MCP forms keep the full form so their workspace notice stays visible. The server's error is shown below the form, not mapped to a specific field. A choice question next to other fields keeps Submit.
+
+Verification: Swift Testing in `OneTapFormAnswerTests` (one-tap rules, custom answers, validation error, answered elsewhere, error classification, changed schemas) through `InteractiveFormSafety` and `ChatClient.respondToForm` with a stubbed HTTP transport, plus the full suite via `./scripts/test-ios.sh` (767 tests). Screenshots of a choice question and a custom answer are from screenshot mode (`SCREENSHOT_FORM_SHEET SCREENSHOT_CONDITIONAL_FORM=choice`), not a live server; they are in `.scratch/opencode-v2-4-server-features/screenshots/`.

@@ -74,8 +74,15 @@ final class ConnectionManager: ConnectionProviding {
     }
 #endif
 
-    /// Host (with a non-default port) of the connected server, for compact display.
+    /// Label for the connected server: its saved name, else the machine name
+    /// the server reports, else its host (with a non-default port).
     var serverHostDisplay: String? {
+        if let name = savedConnectionsStore?.activeConnection?.name?.nilIfBlank {
+            return name
+        }
+        if let hostName = SavedConnectionsStore.hostDisplayName(serverCapabilities?.serverInfo?.hostname) {
+            return hostName
+        }
         guard let host = serverURL?.host(percentEncoded: false)?.nilIfBlank else { return nil }
         if let port = serverURL?.port { return "\(host):\(port)" }
         return host
@@ -184,6 +191,10 @@ final class ConnectionManager: ConnectionProviding {
                 savedConnectionsStore?.updateProjectSelection(
                     connectionID: activeConnectionID,
                     directory: self.selectedProjectDirectory
+                )
+                savedConnectionsStore?.nameAfterHost(
+                    connectionID: activeConnectionID,
+                    hostname: capabilities.serverInfo?.hostname
                 )
             }
 
