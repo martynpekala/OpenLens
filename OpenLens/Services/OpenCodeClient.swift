@@ -147,6 +147,28 @@ actor OpenCodeClient {
         return OCSessionPage(sessions: page.values, nextCursor: page.nextCursor)
     }
 
+    /// Search root-session titles across every directory on a v2 server, newest
+    /// first. The server matches titles containing `query`, ignoring case, and
+    /// treats `%` and `_` as wildcards; callers narrow results to literal
+    /// matches. The cursor carries the search, so pages only resend the limit.
+    func searchSessionsPage(query: String, cursor: String? = nil, limit: Int = 30) async throws -> OCSessionPage {
+        guard usesV2 else {
+            throw OpenCodeError.invalidPayload("Server-side session search requires an OpenCode v2 server.")
+        }
+        let page: OCV2PageResult<OCSession> = try await getV2Page(
+            endpoint: "/api/session",
+            cursor: cursor,
+            limit: limit,
+            order: "desc",
+            includesLocation: false,
+            queryItems: [
+                URLQueryItem(name: "search", value: query),
+                URLQueryItem(name: "parentID", value: "null"),
+            ]
+        )
+        return OCSessionPage(sessions: page.values, nextCursor: page.nextCursor)
+    }
+
     /// List sessions across every directory known to the connected server.
     func listAllSessions() async throws -> [OCSession] {
         guard usesV2 else {

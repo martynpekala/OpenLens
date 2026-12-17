@@ -103,6 +103,48 @@ final class SessionsService {
         }
     }
 
+    /// Whether the connected server can search session titles itself. Other
+    /// servers are searched locally over the sessions already loaded.
+    var supportsServerSessionSearch: Bool {
+        connection.serverCapabilities?.protocolVersion == .v2
+    }
+
+    /// Search root-session titles across the whole server, newest first.
+    ///
+    /// The server treats `%` and `_` as wildcards and may ignore `search`
+    /// entirely on older v2 releases, so every result is narrowed to a literal,
+    /// case-insensitive title match. Pages that filter down to nothing are
+    /// skipped until a match is found or the results end.
+    func searchSessionsPage(query: String, cursor: String? = nil, pageSize: Int = 30) async throws -> OCSessionPage {
+        guard let client = connection.client else {
+            throw OpenCodeError.notConnected
+        }
+
+        var cursor = cursor
+        var seenCursors = Set(cursor.map { [$0] } ?? [])
+        while true {
+            let page = try await client.searchSessionsPage(query: query, cursor: cursor, limit: pageSize)
+            let matches = Self.sessions(page.sessions, matchingTitle: query)
+            guard matches.isEmpty, let next = page.nextCursor else {
+                return OCSessionPage(
+                    sessions: resolvingProjectDirectories(in: Self.rootSessions(in: matches)),
+                    nextCursor: page.nextCursor
+                )
+            }
+            guard seenCursors.insert(next).inserted else {
+                throw OpenCodeError.invalidPayload("The v2 response repeated a pagination cursor.")
+            }
+            cursor = next
+        }
+    }
+
+    /// Sessions whose title contains `query` literally, ignoring case.
+    static func sessions(_ sessions: [OCSession], matchingTitle query: String) -> [OCSession] {
+        let needle = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !needle.isEmpty else { return sessions }
+        return sessions.filter { $0.title.range(of: needle, options: [.caseInsensitive, .diacriticInsensitive]) != nil }
+    }
+
     /// Fetch the session catalog for the Sessions screen, across directories.
     func listAllSessions() async throws -> [OCSession] {
         if ScreenshotFixtures.isEnabled {

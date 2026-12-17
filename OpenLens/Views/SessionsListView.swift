@@ -45,6 +45,14 @@ struct SessionsListView: View {
         case error(String)
     }
 
+    /// Server-side title search. v1 servers filter the loaded sessions instead.
+    private enum SearchState {
+        case idle
+        case searching
+        case results([OCSession], next: String?, loadingMore: Bool)
+        case failed(String)
+    }
+
     @State private var viewState: ViewState
     @State private var sessions: [OCSession]
     @State private var sessionStatuses: [String: OCSessionStatus]
@@ -56,6 +64,9 @@ struct SessionsListView: View {
     @State private var sessionToDelete: OCSession?
     @State private var showDeleteConfirmation = false
     @State private var expandedProjectIDs = Set<String>()
+    @State private var searchText = ""
+    @State private var searchState: SearchState = .idle
+    @State private var searchRetryToken = 0
 
     let presentationStyle: PresentationStyle
     let selectedSessionID: String?
@@ -111,6 +122,10 @@ struct SessionsListView: View {
         presentationStyle == .sidebar
     }
 
+    private var trimmedSearchQuery: String {
+        searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
     private var groupedSessions: [SessionProjectGroup] {
         var groupedByID: [String: [OCSession]] = [:]
         var groupOrder: [String] = []
@@ -142,6 +157,10 @@ struct SessionsListView: View {
 
     var body: some View {
         presentationContent
+            .searchable(text: $searchText, prompt: AppText.searchSessionsPrompt)
+            .task(id: "\(searchRetryToken)|\(trimmedSearchQuery)") {
+                await runSearch()
+            }
             .scrollEdgeEffectStyle(.soft, for: .bottom)
         .background(isSidebar ? Color.clear : Color.appBackground)
         .sheet(item: $newSessionRequest) { _ in
@@ -232,7 +251,9 @@ struct SessionsListView: View {
 
     @ViewBuilder
     private var sessionStateContent: some View {
-        if isLoading && sessions.isEmpty {
+        if !trimmedSearchQuery.isEmpty {
+            searchContent
+        } else if isLoading && sessions.isEmpty {
             ProgressView()
                 .tint(Color.appSecondary)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -309,21 +330,7 @@ struct SessionsListView: View {
 
             VStack(spacing: 0) {
                 ForEach(Array(displayedSessions.enumerated()), id: \.element.id) { index, session in
-                    Button {
-                        openedSessionIDs.insert(session.id)
-                        onSelect(session)
-                    } label: {
-                        sessionRow(session)
-                    }
-                    .buttonStyle(.plain)
-                    .contextMenu {
-                        Button(role: .destructive) {
-                            sessionToDelete = session
-                            showDeleteConfirmation = true
-                        } label: {
-                            Label(AppText.delete, systemImage: "trash")
-                        }
-                    }
+                    sessionButton(session)
                     .transition(.asymmetric(
                         insertion: .opacity
                             .combined(with: .move(edge: .top))
@@ -334,6 +341,129 @@ struct SessionsListView: View {
                 }
             }
             .padding(.leading, 22)
+        }
+    }
+
+    private func sessionButton(_ session: OCSession) -> some View {
+        Button {
+            openedSessionIDs.insert(session.id)
+            onSelect(session)
+        } label: {
+            sessionRow(session)
+        }
+        .buttonStyle(.plain)
+        .contextMenu {
+            Button(role: .destructive) {
+                sessionToDelete = session
+                showDeleteConfirmation = true
+            } label: {
+                Label(AppText.delete, systemImage: "trash")
+            }
+        }
+    }
+
+    // MARK: - Search
+
+    @ViewBuilder
+    private var searchContent: some View {
+        if !sessionsService.supportsServerSessionSearch {
+            let matches = SessionsService.sessions(sessions, matchingTitle: trimmedSearchQuery)
+            if matches.isEmpty {
+                ContentUnavailableView.search(text: trimmedSearchQuery)
+            } else {
+                searchResultsList(matches, next: nil, loadingMore: false)
+            }
+        } else {
+            switch searchState {
+            case .idle, .searching:
+                ProgressView()
+                    .tint(Color.appSecondary)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            case .failed(let message):
+                ContentUnavailableView {
+                    Label(AppText.sessionSearchFailedTitle, systemImage: "exclamationmark.triangle")
+                } description: {
+                    Text(message)
+                } actions: {
+                    Button(AppText.tryAgain) { searchRetryToken &+= 1 }
+                        .primaryCTAStyle()
+                }
+            case .results(let matches, let next, let loadingMore):
+                if matches.isEmpty {
+                    ContentUnavailableView.search(text: trimmedSearchQuery)
+                } else {
+                    searchResultsList(matches, next: next, loadingMore: loadingMore)
+                }
+            }
+        }
+    }
+
+    private func searchResultsList(_ matches: [OCSession], next: String?, loadingMore: Bool) -> some View {
+        ScrollView {
+            LazyVStack(spacing: 0) {
+                ForEach(matches) { session in
+                    sessionButton(session)
+                }
+                if next != nil {
+                    Group {
+                        if loadingMore {
+                            ProgressView().tint(Color.appSecondary)
+                        } else {
+                            Button(AppText.showMore) { Task { await loadMoreSearchResults() } }
+                                .font(.system(size: 14, weight: .semibold, design: .rounded))
+                                .foregroundStyle(Color.appAccent)
+                        }
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 16)
+                    // A stable trigger: a failed page leaves the button to retry
+                    // instead of looping through appear events.
+                    Color.clear.frame(height: 1)
+                        .onAppear { Task { await loadMoreSearchResults() } }
+                }
+            }
+            .padding(.horizontal, isSidebar ? 12 : 24)
+            .padding(.top, isSidebar ? 10 : 16)
+            .padding(.bottom, 16)
+        }
+    }
+
+    /// Runs when the trimmed query changes. Cancelling the task (a newer query)
+    /// drops any response still in flight, so stale results never show.
+    private func runSearch() async {
+        let query = trimmedSearchQuery
+        guard !query.isEmpty, sessionsService.supportsServerSessionSearch else {
+            searchState = .idle
+            return
+        }
+        searchState = .searching
+        do {
+            try await Task.sleep(for: .milliseconds(300))
+            let page = try await sessionsService.searchSessionsPage(query: query)
+            guard !Task.isCancelled, query == trimmedSearchQuery else { return }
+            searchState = .results(page.sessions, next: page.nextCursor, loadingMore: false)
+        } catch is CancellationError {
+            return
+        } catch {
+            guard !Task.isCancelled, query == trimmedSearchQuery else { return }
+            searchState = .failed(error.localizedDescription)
+        }
+    }
+
+    private func loadMoreSearchResults() async {
+        let query = trimmedSearchQuery
+        guard case .results(let loaded, let next?, false) = searchState else { return }
+        searchState = .results(loaded, next: next, loadingMore: true)
+        do {
+            let page = try await sessionsService.searchSessionsPage(query: query, cursor: next)
+            guard !Task.isCancelled, query == trimmedSearchQuery,
+                  case .results(let current, next, true) = searchState else { return }
+            let known = Set(current.map(\.id))
+            let merged = current + page.sessions.filter { !known.contains($0.id) }
+            searchState = .results(merged, next: page.nextCursor, loadingMore: false)
+        } catch {
+            guard query == trimmedSearchQuery, case .results(let current, next, true) = searchState else { return }
+            searchState = .results(current, next: next, loadingMore: false)
         }
     }
 

@@ -329,6 +329,39 @@ struct OpenCodePaginationTests {
         #expect(requests.allSatisfy { $0.queryItems["directory"] == "/workspace/OpenLens" })
     }
 
+    @Test func v2SessionSearchSendsTheQueryAcrossDirectoriesAndFollowsTheCursor() async throws {
+        let transport = V2PaginationTransport(pages: [
+            .init(path: "/api/session", cursor: nil, body: sessionPage(ids: ["session-2"], next: "search-2")),
+            .init(path: "/api/session", cursor: "search-2", body: sessionPage(ids: ["session-1"], next: nil)),
+        ])
+        let client = try await v2Client(transport: transport, contextDirectory: "/workspace/OpenLens")
+
+        let first = try await client.searchSessionsPage(query: "50% done", limit: 2)
+        let second = try await client.searchSessionsPage(query: "50% done", cursor: "search-2", limit: 2)
+
+        #expect(first.sessions.map(\.id) == ["session-2"])
+        #expect(first.nextCursor == "search-2")
+        #expect(second.nextCursor == nil)
+        let requests = Array(transport.recordedRequests().dropFirst())
+        #expect(requests.map(\.cursor) == [nil, "search-2"])
+        #expect(requests.allSatisfy { $0.queryItems["search"] == "50% done" })
+        #expect(requests.allSatisfy { $0.queryItems["parentID"] == "null" })
+        #expect(requests.allSatisfy { $0.queryItems["directory"] == nil })
+        #expect(requests[0].queryItems["order"] == "desc")
+        #expect(requests[1].queryItems["order"] == nil)
+    }
+
+    @Test func sessionSearchNarrowsServerWildcardsToLiteralTitleMatches() {
+        let sessions = ["Fix 50% bug", "Fix 500 bug", "my_app", "myXapp", "Café"].enumerated().map { index, title in
+            OCSession.search(id: "s\(index)", title: title)
+        }
+
+        #expect(SessionsService.sessions(sessions, matchingTitle: "50%").map(\.title) == ["Fix 50% bug"])
+        #expect(SessionsService.sessions(sessions, matchingTitle: "MY_APP").map(\.title) == ["my_app"])
+        #expect(SessionsService.sessions(sessions, matchingTitle: "cafe").map(\.title) == ["Café"])
+        #expect(SessionsService.sessions(sessions, matchingTitle: "  ").count == sessions.count)
+    }
+
     @Test func v2SessionPageRejectsACursorThatPointsBackToItself() async throws {
         let transport = V2PaginationTransport(pages: [
             .init(path: "/api/session", cursor: "loop", body: sessionPage(ids: ["session-1"], next: "loop")),
@@ -439,4 +472,13 @@ nonisolated private final class UnusedV2PaginationEventStream: OpenCodeEventStre
     func suspend() {}
     func resume() {}
     func cancel() {}
+}
+
+private extension OCSession {
+    static func search(id: String, title: String) -> OCSession {
+        try! JSONDecoder().decode(
+            OCSession.self,
+            from: Data(#"{"id":"\#(id)","title":"\#(title)","time":{"created":0,"updated":0}}"#.utf8)
+        )
+    }
 }
