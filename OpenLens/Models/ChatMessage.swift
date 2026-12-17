@@ -558,6 +558,9 @@ final class ChatMessage: Identifiable {
     /// terminal local text part. Keeping its ID separately lets it survive an
     /// optimistic message-ID remap without confusing it with server parts.
     @ObservationIgnored private var fallbackTextPartID: String?
+    /// Digest of the server snapshot this message was built from, set only by
+    /// history loads. A later load with the same digest can keep this object.
+    @ObservationIgnored var sourceFingerprint: Data?
     private(set) var hasRenderableTextPart = false
     private(set) var assistantSegments: [AssistantSegment] = [] {
         didSet { rebuildAssistantSegmentIndex() }
@@ -1454,6 +1457,7 @@ final class ChatMessage: Identifiable {
     /// Later tool progress rebuilds the same projection with this evidence.
     func reconcileSubagentResults(_ results: [String: SubagentResultState]) {
         guard role == .assistant else { return }
+        if results.isEmpty, subagentResultsByChildID.isEmpty { return }
         // Fresh history already derived every message. Only a matching child
         // outcome may invalidate that projection; unrelated results are cheap.
         var relevant: [String: SubagentResultState] = [:]
