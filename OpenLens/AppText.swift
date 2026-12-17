@@ -225,7 +225,7 @@ enum AppText {
     static let forgetConnectionMessage = "Remove this server's credentials from Keychain? You'll need to re-enter them to connect again."
     static let forgetThisConnection = "Forget This Connection"
     static let help = "Help"
-    static let loadingModels = "Loading models..."
+    static let loadingModels = "Loading models from the server..."
     static let localNetworkAccessRequiredBody = "Allow Local Network access for OpenLens in Settings, then return here and try again."
     static let localNetworkAccessRequiredTitle = "Local Network Access Needed"
     static let manualConnection = "Manual Connection"

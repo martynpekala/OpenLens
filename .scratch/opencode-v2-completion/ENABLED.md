@@ -320,3 +320,13 @@ Commits: `85972ec` on `chat-text-size`.
 - Not done: global MCP forms keep the full form so their workspace notice stays visible. The server's error is shown below the form, not mapped to a specific field. A choice question next to other fields keeps Submit.
 
 Verification: Swift Testing in `OneTapFormAnswerTests` (one-tap rules, custom answers, validation error, answered elsewhere, error classification, changed schemas) through `InteractiveFormSafety` and `ChatClient.respondToForm` with a stubbed HTTP transport, plus the full suite via `./scripts/test-ios.sh` (767 tests). Screenshots of a choice question and a custom answer are from screenshot mode (`SCREENSHOT_FORM_SHEET SCREENSHOT_CONDITIONAL_FORM=choice`), not a live server; they are in `.scratch/opencode-v2-4-server-features/screenshots/`.
+
+## v2.4-features/09: Chat-only model picker that follows the server's catalog
+
+- The model picker lists only models that can run a chat: type `chat` or no type. `speech`, `transcription`, `image`, `video`, `realtime`, `embedding` and any type newer than the app stay out. This fixes the empty or cluttered list on servers from 2.4.0 onward and the new 2.6 speech and transcription models.
+- A session already on a hidden model still shows that model as its selection.
+- The picker reloads by itself, once after a short pause, when the server sends `model.updated`, `provider.updated`, `plugin.updated` or `models-dev.refreshed`. Two reloads never run at once and an older response cannot replace a newer one. An empty catalog right after connecting reads "Loading models from the server..." instead of "No Models Available" (for up to 20 seconds).
+- The model type is parsed (`OCV2ModelInfo.type`, `OCProviderModel.type`) so the dictation feature can reuse it. Servers that send no type behave as before.
+- Not done: the "Faster" variant grouping and the promotion price from the 2026-12-11 note.
+
+Verification: Swift Testing in `ChatModelCatalogTests` (type decoding, filtering, unknown types, hidden selection, debounced reload, in-flight reload, loading state) and the full suite via `./scripts/test-ios.sh`.

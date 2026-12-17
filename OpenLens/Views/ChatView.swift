@@ -525,7 +525,7 @@ struct ChatView: View {
             models: chatClient.availableModels,
             selectedProviderID: chatClient.selectedProviderID,
             selectedModelID: chatClient.selectedModelID,
-            isLoading: chatClient.isLoadingProviders,
+            isLoading: chatClient.isLoadingProviders || chatClient.isCatalogLoadingFromServer,
             defaultModelSelection: chatClient.defaultModelSelection,
             recentModelIDs: chatClient.recentModelIDs,
             quickModelAssignments: chatClient.quickModelAssignments,

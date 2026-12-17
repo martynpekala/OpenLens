@@ -440,6 +440,10 @@ final class ChatClient: SSEEventHandlerDelegate {
         didSet { refreshSelectedModelState() }
     }
 
+    /// Catalog models that cannot run a chat (speech, image, unknown types).
+    /// Kept out of the picker, but still resolve a session's existing selection.
+    @ObservationIgnored private(set) var nonChatModels: [SelectableModel] = []
+
     private(set) var selectedModel: SelectableModel?
 
     private(set) var availableReasoningVariants: [SelectableModel.SelectableVariant] = []
@@ -542,9 +546,11 @@ final class ChatClient: SSEEventHandlerDelegate {
             activeProviders = activeProviders.filter { !disabledProviders.contains($0.id) }
         }
 
-        availableModels = activeProviders.flatMap { provider in
-            provider.modelList.map { model in
-                SelectableModel(
+        var hidden: [SelectableModel] = []
+        var chat: [SelectableModel] = []
+        for provider in activeProviders {
+            for model in provider.modelList {
+                let selectable = SelectableModel(
                     providerID: provider.id,
                     providerName: provider.name,
                     modelID: model.id,
@@ -558,12 +564,20 @@ final class ChatClient: SSEEventHandlerDelegate {
                     inputMedia: model.inputMedia,
                     costTiers: model.costTiers ?? []
                 )
+                if model.runsChat { chat.append(selectable) } else { hidden.append(selectable) }
             }
         }
+        // Set first: `availableModels`' observer re-resolves the selection.
+        nonChatModels = hidden
+        availableModels = chat
     }
 
     private func refreshSelectedModelState() {
+        // A session may already use a model the picker hides (for example one
+        // whose type changed); keep showing it as the selection.
         selectedModel = availableModels.first {
+            $0.providerID == selectedProviderID && $0.modelID == selectedModelID
+        } ?? nonChatModels.first {
             $0.providerID == selectedProviderID && $0.modelID == selectedModelID
         }
         availableReasoningVariants = selectedModel?.variants.filter {
@@ -1016,6 +1030,18 @@ final class ChatClient: SSEEventHandlerDelegate {
     @ObservationIgnored private var streamSynchronizationToken: UUID?
     @ObservationIgnored private var sessionLoadToken: UUID?
     @ObservationIgnored private var providerLoadToken = UUID()
+    @ObservationIgnored private var catalogRefreshTask: Task<Void, Never>?
+    @ObservationIgnored private var catalogRefreshToken = UUID()
+    @ObservationIgnored private var isRefreshingCatalog = false
+    @ObservationIgnored private var catalogRefreshQueued = false
+    @ObservationIgnored private var catalogSettleTask: Task<Void, Never>?
+    /// Wait for a burst of catalog events to settle before reloading once.
+    @ObservationIgnored var catalogRefreshDebounce: Duration = .milliseconds(400)
+    /// How long an empty catalog is still read as "the server is loading".
+    @ObservationIgnored var catalogSettleTimeout: Duration = .seconds(20)
+    /// True while an empty catalog is more likely a server still loading its
+    /// plugins than a real absence of models.
+    private(set) var isCatalogLoadingFromServer = false
     // The context whose attachments, diff caches and model catalog were fully
     // restored. This survives SSE reconnects and distinguishes Old → New → Old.
     private var restoredWorkspaceRevision: UInt?
@@ -2781,6 +2807,65 @@ final class ChatClient: SSEEventHandlerDelegate {
 
     // MARK: - Provider / Model Loading
 
+    /// Reloads the catalog once after a burst of `model.updated`,
+    /// `provider.updated`, `plugin.updated` or `models-dev.refreshed` events.
+    func scheduleCatalogRefresh() {
+        guard !isOfflinePreviewMode, providersService != nil else { return }
+        catalogRefreshTask?.cancel()
+        let delay = catalogRefreshDebounce
+        catalogRefreshTask = Task { [weak self] in
+            try? await Task.sleep(for: delay)
+            guard !Task.isCancelled, let self else { return }
+            await self.refreshCatalog()
+        }
+    }
+
+    /// Replaces the catalog without touching the session's model selection.
+    /// A refresh that starts while one is in flight waits for it, then runs
+    /// once more; a response that finishes after a newer one began is dropped.
+    func refreshCatalog() async {
+        guard !isOfflinePreviewMode, let providersService else { return }
+        if isRefreshingCatalog {
+            catalogRefreshQueued = true
+            return
+        }
+        isRefreshingCatalog = true
+        defer { isRefreshingCatalog = false }
+        repeat {
+            catalogRefreshQueued = false
+            let token = UUID()
+            catalogRefreshToken = token
+            let revision = connection?.projectContextRevision
+            do {
+                let result = try await providersService.loadProviders()
+                guard catalogRefreshToken == token,
+                      connection?.projectContextRevision == revision else { continue }
+                providers = result.providers
+                connectedProviderIDs = result.connectedProviderIDs
+                noteCatalogLoaded()
+            } catch {
+                Logger.chat.error("refreshCatalog failed: \(error, privacy: .public)")
+            }
+        } while catalogRefreshQueued && !Task.isCancelled
+    }
+
+    /// Tracks whether an empty catalog should still read as "loading".
+    private func noteCatalogLoaded() {
+        if !availableModels.isEmpty {
+            catalogSettleTask?.cancel()
+            catalogSettleTask = nil
+            isCatalogLoadingFromServer = false
+        } else if !isCatalogLoadingFromServer, catalogSettleTask == nil {
+            isCatalogLoadingFromServer = true
+            let timeout = catalogSettleTimeout
+            catalogSettleTask = Task { [weak self] in
+                try? await Task.sleep(for: timeout)
+                guard !Task.isCancelled else { return }
+                self?.isCatalogLoadingFromServer = false
+            }
+        }
+    }
+
     func loadProviders() async {
         guard !isOfflinePreviewMode else { return }
         let token = UUID()
@@ -2821,6 +2906,7 @@ final class ChatClient: SSEEventHandlerDelegate {
             guard isCurrent() else { return }
             self.providers = result.providers
             self.connectedProviderIDs = result.connectedProviderIDs
+            noteCatalogLoaded()
             serverDefault = result.defaultProviderID.flatMap { providerID in
                 result.defaultModelID.map { (providerID: providerID, modelID: $0) }
             }
@@ -4624,6 +4710,10 @@ final class ChatClient: SSEEventHandlerDelegate {
     func receiveStreamEvent(_ inboundEvent: SSEInboundEvent) {
         if case .raw(let event) = inboundEvent, event.type == "experimental.job.updated" {
             refreshBackgroundJobs()
+            return
+        }
+        if case .raw(let event) = inboundEvent, V2EventAdapter.catalogEventTypes.contains(event.type) {
+            scheduleCatalogRefresh()
             return
         }
         if usesV2SessionAPI, case .cold(.sessionUpdated(let update), _) = inboundEvent,
