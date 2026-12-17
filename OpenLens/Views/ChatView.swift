@@ -2952,11 +2952,15 @@ private struct ChatMessagesListView: View {
     }
 
     private func rebuildTimeline() {
-        timelineItems = chatClient.timelineItems(showsThinking: showThinking)
+        let items = chatClient.timelineItems(showsThinking: showThinking)
+        // Re-assigning an identical timeline still re-runs the whole body.
+        if items != timelineItems {
+            timelineItems = items
+        }
 #if DEBUG
         print(
             "CHAT_STRESS_TIMELINE_REBUILD displayed=\(chatClient.displayedMessages.count) "
-                + "items=\(timelineItems.count) version=\(chatClient.timelineVersion)"
+                + "items=\(items.count) version=\(chatClient.timelineVersion)"
         )
 #endif
     }
