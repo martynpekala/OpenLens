@@ -4,7 +4,7 @@
 
 **Blocked by:** 06: Paginacja głównej listy sesji.
 
-**Status:** ready-for-agent
+**Status:** done
 
 - [ ] Query i wspierany zakres wyszukiwania są jawne; nie ma niepotwierdzonej obietnicy przeszukiwania wiadomości.
 - [ ] Zmiana zapytania resetuje cursor, kolejne strony zachowują filtry, a spóźnione wyniki są ignorowane.
