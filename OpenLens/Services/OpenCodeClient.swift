@@ -326,6 +326,23 @@ actor OpenCodeClient {
         }
     }
 
+    // MARK: - Context Usage
+
+    /// The server's own measurement of the session's context window. Returns nil
+    /// when the server has no such endpoint (v1, or a v2 server before it).
+    func contextUsage(sessionID: String) async throws -> OCV2ContextUsageResponse? {
+        guard usesV2 else { return nil }
+        do {
+            let response: OCV2Envelope<OCV2ContextUsageResponse> = try await getV2(
+                "/api/experimental/session/\(sessionID)/context/usage", includesLocation: false
+            )
+            return response.data
+        } catch {
+            if case OpenCodeError.httpError(let status) = error, [404, 405, 501].contains(status) { return nil }
+            throw error
+        }
+    }
+
     // MARK: - Background Jobs
 
     /// Background jobs, optionally for one session and its descendants. Returns
