@@ -314,7 +314,9 @@ struct OpenLensApp: App {
         }
         self._router = State(initialValue: initialRouter)
 
-        let savedConnections = SavedConnectionsStore()
+        let savedConnections = screenshotModeEnabled && ProcessInfo.processInfo.arguments.contains("SCREENSHOT_SERVERS")
+            ? ScreenshotFixtures.savedServers()
+            : SavedConnectionsStore()
         let connection = ConnectionManager()
         connection.savedConnectionsStore = savedConnections
 

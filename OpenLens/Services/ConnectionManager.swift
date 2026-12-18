@@ -77,7 +77,8 @@ final class ConnectionManager: ConnectionProviding {
     /// Label for the connected server: its saved name, else the machine name
     /// the server reports, else its host (with a non-default port).
     var serverHostDisplay: String? {
-        if let name = savedConnectionsStore?.activeConnection?.name?.nilIfBlank {
+        if let connection = savedConnectionsStore?.activeConnection,
+           let name = connection.alias?.nilIfBlank ?? connection.name?.nilIfBlank {
             return name
         }
         if let hostName = SavedConnectionsStore.hostDisplayName(serverCapabilities?.serverInfo?.hostname) {
