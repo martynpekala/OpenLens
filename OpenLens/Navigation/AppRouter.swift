@@ -11,6 +11,8 @@ final class AppRouter {
     let reviewContinuity = ReviewContinuity()
     let reviewComments = ReviewCommentsStore()
     let workspaceFiles = WorkspaceFileTree()
+    /// The group selected in wide Settings. Setting it opens that group directly.
+    var settingsCategory: SettingsCategory = .preferences
 
     var selectedChatSessionID: String? {
         guard let firstDestination = chatPath.first,

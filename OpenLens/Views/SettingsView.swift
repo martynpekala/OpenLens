@@ -1,7 +1,58 @@
 import SwiftUI
 import UIKit
 
+/// The groups of Settings, shown as a list beside the selected group on wide screens.
+enum SettingsCategory: String, CaseIterable, Identifiable {
+    case preferences
+    case appearance
+    case about
+    case developer
+    case connection
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .preferences: AppText.settingsAppPreferences
+        case .appearance: AppText.appearance
+        case .about: AppText.settingsAboutSupport
+        case .developer: AppText.developer
+        case .connection: AppText.disconnect
+        }
+    }
+
+    var icon: String {
+        switch self {
+        case .preferences: "slider.horizontal.3"
+        case .appearance: "paintpalette"
+        case .about: "info.circle"
+        case .developer: "wrench.and.screwdriver"
+        case .connection: "bolt.horizontal"
+        }
+    }
+
+    /// Categories that exist in this build. Developer is debug-only.
+    static var available: [SettingsCategory] {
+        #if DEBUG
+        allCases
+        #else
+        allCases.filter { $0 != .developer }
+        #endif
+    }
+
+    static func resolve(_ rawValue: String?) -> SettingsCategory? {
+        rawValue.flatMap { value in available.first { $0.rawValue == value.lowercased() } }
+    }
+}
+
 struct SettingsView: View {
+    /// Shows only this group. `nil` shows every group in one form, as on a phone.
+    var category: SettingsCategory?
+
+    private func shows(_ candidate: SettingsCategory) -> Bool {
+        category == nil || category == candidate
+    }
+
     private let repositoryURL = URL(string: "https://github.com/martynpekala/OpenLens")!
 
     @Environment(\.connection) private var connection
@@ -48,6 +99,7 @@ struct SettingsView: View {
 
     var body: some View {
         Form {
+            if shows(.preferences) {
             Section(AppText.settingsAppPreferences) {
                 Toggle(isOn: $showThinking) {
                     preferenceLabel(AppText.showThinking, subtitle: AppText.showThinkingSubtitle, icon: "brain")
@@ -63,7 +115,9 @@ struct SettingsView: View {
                 }
             }
             .tint(Color.appUserAccent)
+            }
 
+            if shows(.appearance) {
             Section(AppText.appearance) {
                 ColorPicker(
                     AppText.settingsAccentColor,
@@ -77,7 +131,9 @@ struct SettingsView: View {
                 }
                 chatTextSizeRow
             }
+            }
 
+            if shows(.about) {
             Section {
                 if gitHubStars.state != .failed {
                     starGoalRow
@@ -104,8 +160,10 @@ struct SettingsView: View {
             }
 
             Text(appVersionBuild)
+            }
 
             #if DEBUG
+            if shows(.developer) {
             Section(AppText.developer) {
                 Toggle(isOn: $debugFeaturesEnabled) {
                     preferenceLabel(
@@ -128,9 +186,10 @@ struct SettingsView: View {
                     }
                 }
             }
+            }
             #endif
 
-            if showsDisconnectToolbarButton {
+            if showsDisconnectToolbarButton, shows(.connection) {
                 Section {
                     Button(role: .destructive) {
                         showDisconnectConfirmation = true
