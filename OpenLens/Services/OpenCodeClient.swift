@@ -348,6 +348,23 @@ actor OpenCodeClient {
         }
     }
 
+    // MARK: - Context Usage
+
+    /// The server's own measurement of the session's context window. Returns nil
+    /// when the server has no such endpoint (v1, or a v2 server before it).
+    func contextUsage(sessionID: String) async throws -> OCV2ContextUsageResponse? {
+        guard usesV2 else { return nil }
+        do {
+            let response: OCV2Envelope<OCV2ContextUsageResponse> = try await getV2(
+                "/api/experimental/session/\(sessionID)/context/usage", includesLocation: false
+            )
+            return response.data
+        } catch {
+            if case OpenCodeError.httpError(let status) = error, [404, 405, 501].contains(status) { return nil }
+            throw error
+        }
+    }
+
     // MARK: - Background Jobs
 
     /// Background jobs, optionally for one session and its descendants. Returns
@@ -391,15 +408,27 @@ actor OpenCodeClient {
         }
     }
 
-    func listTranscript(sessionID: String, limit: Int? = nil) async throws -> [OCTranscriptEntry] {
+    /// On cold open, publish a presentation-only preview while older pages load.
+    /// Always project the final snapshot in chronological order across page boundaries.
+    func listTranscript(
+        sessionID: String,
+        limit: Int? = nil,
+        preview: (@MainActor @Sendable ([OCTranscriptEntry]) -> Void)? = nil
+    ) async throws -> [OCTranscriptEntry] {
         if usesV2 {
+            let newestFirst = preview != nil
             let entries: [OCV2SessionMessage] = try await getAllV2Pages(
                 endpoint: "/api/session/\(sessionID)/message",
                 limit: limit ?? Self.v2PageSize,
-                order: "asc",
-                includesLocation: false
+                order: newestFirst ? "desc" : "asc",
+                includesLocation: false,
+                onFirstPage: { page in
+                    guard let preview else { return }
+                    let entries = OCTranscriptEntry.projectV2(Array(page.reversed()), sessionID: sessionID)
+                    await preview(entries)
+                }
             )
-            return OCTranscriptEntry.projectV2(entries, sessionID: sessionID)
+            return OCTranscriptEntry.projectV2(newestFirst ? Array(entries.reversed()) : entries, sessionID: sessionID)
         }
         var path = "/session/\(sessionID)/message"
         if let limit { path += "?limit=\(limit)" }
@@ -1545,7 +1574,8 @@ actor OpenCodeClient {
         order: String,
         includesLocation: Bool = true,
         allowsEmptyContinuationPages: Bool = false,
-        queryItems filters: [URLQueryItem] = []
+        queryItems filters: [URLQueryItem] = [],
+        onFirstPage: (([T]) async -> Void)? = nil
     ) async throws -> [T] {
         var values: [T] = []
         var cursor: String?
@@ -1577,6 +1607,10 @@ actor OpenCodeClient {
                 continue
             }
 
+            if cursor == nil, next != nil, let onFirstPage {
+                await onFirstPage(page.values)
+                try Task.checkCancellation()
+            }
             values.append(contentsOf: page.values)
             guard let next else {
                 return values

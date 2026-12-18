@@ -131,6 +131,7 @@ final class ChatClient: SSEEventHandlerDelegate {
     /// Only structural changes (append, remove, reorder) trigger `didSet` / ForEach re-diff.
     var messages: [ChatMessage] = [] {
         didSet {
+            historyIndex = nil
             if !reconcileLiveAssistantMessagesWithLoadedHistory() {
                 rebuildDisplayedMessages()
             }
@@ -153,8 +154,16 @@ final class ChatClient: SSEEventHandlerDelegate {
         messages = transcript.messages
     }
 
+    // A partial page must never drive revert, compaction, inbox or SSE reconciliation.
+    private var openingPreview: SessionTranscript?
+    var hasOpeningPreview: Bool { openingPreview != nil }
+
     func timelineItems(showsThinking: Bool) -> [ChatTimelineItem] {
-        ChatTimeline.items(from: displayedMessages, showsThinking: showsThinking,
+        if let preview = openingPreview, displayedMessages.isEmpty, displayedContextEntries.isEmpty {
+            return ChatTimeline.items(from: preview.messages, showsThinking: showsThinking,
+                                      contextEntries: preview.contextEntries, entryOrder: preview.entryOrder)
+        }
+        return ChatTimeline.items(from: displayedMessages, showsThinking: showsThinking,
                            contextEntries: displayedContextEntries, entryOrder: displayedEntryOrder)
     }
 
@@ -354,6 +363,11 @@ final class ChatClient: SSEEventHandlerDelegate {
         let usagePercent: Int?
         let modelLabel: String?
         let isApproximate: Bool
+        /// Token count where the server compacts on its own, when it reports one.
+        var compactionTriggerTokens: Int? = nil
+        /// True when used and limit come from the server's own measurement,
+        /// not the model catalog's context size.
+        var isServerMeasured: Bool = false
     }
 
     /// A flat list of selectable models from connected providers.
@@ -837,7 +851,7 @@ final class ChatClient: SSEEventHandlerDelegate {
     // MARK: - Pagination
 
     var displayLimit: Int = 15 {
-        didSet { rebuildDisplayedMessages() }
+        didSet { updateDisplayedWindow() }
     }
     private let pageSize: Int = 15
 
@@ -854,33 +868,64 @@ final class ChatClient: SSEEventHandlerDelegate {
     private func rebuildDisplayedMessages() {
         // Match each launch to the nearest later result for its child in
         // canonical order. Earlier outcomes cannot finish a reused session.
-        let contextsByID = Dictionary(contextEntries.map { ($0.id, $0) }, uniquingKeysWith: { _, latest in latest })
-        var messagesByID = Dictionary(grouping: messages, by: \.id)
-        if let pending = pendingAssistantMessage { messagesByID[pending.id, default: []].append(pending) }
-        var seen = Set<String>()
-        let order = (transcriptEntryOrder + messages.map(\.id) + (pendingAssistantMessage.map { [$0.id] } ?? []))
-            .filter { seen.insert($0).inserted }
-        var childResults: [String: SubagentResultState] = [:]
-        for id in order.reversed() {
-            if let result = contextsByID[id]?.subagentResult, let childID = result.childID, let state = result.state {
-                childResults[childID] = state
-            }
-            for message in messagesByID[id] ?? [] { message.reconcileSubagentResults(childResults) }
+        let hasChildResults = contextEntries.contains {
+            $0.subagentResult?.childID != nil && $0.subagentResult?.state != nil
         }
+        if hasChildResults {
+            let contextsByID = Dictionary(contextEntries.map { ($0.id, $0) }, uniquingKeysWith: { _, latest in latest })
+            var messagesByID = Dictionary(grouping: messages, by: \.id)
+            if let pending = pendingAssistantMessage { messagesByID[pending.id, default: []].append(pending) }
+            var seen = Set<String>()
+            let order = (transcriptEntryOrder + messages.map(\.id) + (pendingAssistantMessage.map { [$0.id] } ?? []))
+                .filter { seen.insert($0).inserted }
+            var childResults: [String: SubagentResultState] = [:]
+            for id in order.reversed() {
+                if let result = contextsByID[id]?.subagentResult, let childID = result.childID, let state = result.state {
+                    childResults[childID] = state
+                }
+                for message in messagesByID[id] ?? [] { message.reconcileSubagentResults(childResults) }
+            }
+        } else {
+            // No outcome to apply: only clear results a message still carries.
+            for message in messages { message.reconcileSubagentResults([:]) }
+            pendingAssistantMessage?.reconcileSubagentResults([:])
+        }
+        updateDisplayedWindow()
+    }
+
+    /// The canonical message setter invalidates this index. Pagination and
+    /// pending assistant changes only need the suffix of the ordered history.
+    private struct HistoryIndex {
+        let messages: [String: ChatMessage]
+        let contexts: [String: SessionContextEntry]
+        let order: [String]
+
+        init(messages: [ChatMessage], contexts: [SessionContextEntry], order: [String]) {
+            let byID = Dictionary(messages.map { ($0.id, $0) }, uniquingKeysWith: { _, last in last })
+            let contextByID = Dictionary(contexts.map { ($0.id, $0) }, uniquingKeysWith: { _, last in last })
+            self.messages = byID
+            self.contexts = contextByID
+            var seen = Set<String>()
+            self.order = (order + messages.map(\.id) + contexts.map(\.id)).filter {
+                (byID[$0] != nil || contextByID[$0] != nil) && seen.insert($0).inserted
+            }
+        }
+    }
+
+    @ObservationIgnored private var historyIndex: HistoryIndex?
+
+    private func updateDisplayedWindow() {
         var result: [ChatMessage]
         if contextEntries.isEmpty {
             result = messages.count <= displayLimit ? messages : Array(messages.suffix(displayLimit))
             displayedContextEntries = []
             displayedEntryOrder = []
         } else {
-            let availableIDs = Set(messages.map(\.id) + contextEntries.map(\.id))
-            var seen = Set<String>()
-            let orderedIDs = (transcriptEntryOrder + messages.map(\.id) + contextEntries.map(\.id))
-                .filter { availableIDs.contains($0) && seen.insert($0).inserted }
-            displayedEntryOrder = Array(orderedIDs.suffix(displayLimit))
-            let visibleIDs = Set(displayedEntryOrder)
-            result = messages.filter { visibleIDs.contains($0.id) }
-            displayedContextEntries = contextEntries.filter { visibleIDs.contains($0.id) }
+            let index = historyIndex ?? HistoryIndex(messages: messages, contexts: contextEntries, order: transcriptEntryOrder)
+            historyIndex = index
+            displayedEntryOrder = Array(index.order.suffix(displayLimit))
+            result = displayedEntryOrder.compactMap { index.messages[$0] }
+            displayedContextEntries = displayedEntryOrder.compactMap { index.contexts[$0] }
         }
         // Append the in-flight streaming message so it's visible in the chat.
         if let pending = pendingAssistantMessage {
@@ -1030,7 +1075,38 @@ final class ChatClient: SSEEventHandlerDelegate {
 
     static let activeContextChangedMessage = "Context changed while it was loading. Try again."
 
+    @ObservationIgnored let contextWindowService = ContextWindowService()
+
+    /// Reloads the server's measurement for the open session. Safe to call
+    /// often; older servers answer once and are not asked again.
+    func refreshContextWindow() async {
+        guard usesV2SessionAPI, let sessionID = currentSession?.id else { return }
+        await contextWindowService.refresh(
+            sessionID: sessionID, client: connection?.client,
+            isCurrent: { [weak self] in self?.currentSession?.id == sessionID }
+        )
+    }
+
+    /// Forgets the measurement after history is rewritten (revert).
+    func invalidateContextWindow() {
+        contextWindowService.invalidate()
+    }
+
     var contextUsageSummary: ContextUsageSummary? {
+        if let window = contextWindowService.window(for: currentSession?.id),
+           let measured = window.measured, measured > 0,
+           let limit = window.limit, limit > 0 {
+            let source = showsActiveContext ? latestV2AssistantMessageWithUsage() : latestAssistantMessageWithUsage()
+            return ContextUsageSummary(
+                usedTokens: measured,
+                limitTokens: limit,
+                usagePercent: contextUsagePercent(usedTokens: measured, limitTokens: limit),
+                modelLabel: source?.modelDisplayName,
+                isApproximate: false,
+                compactionTriggerTokens: window.compactionTrigger,
+                isServerMeasured: true
+            )
+        }
         // Like the V2 TUI, use the latest request after compaction, never session totals.
         let source = showsActiveContext ? latestV2AssistantMessageWithUsage() : latestAssistantMessageWithUsage()
         guard let sourceMessage = source,
@@ -1438,6 +1514,8 @@ final class ChatClient: SSEEventHandlerDelegate {
     }
 
     private func cancelTimelineInvalidation() {
+        turnDiffTimelineRefreshTask?.cancel()
+        turnDiffTimelineRefreshTask = nil
         timelineInvalidationTimer?.invalidate()
         timelineInvalidationTimer = nil
     }
@@ -1814,7 +1892,7 @@ final class ChatClient: SSEEventHandlerDelegate {
         }
         guard !Task.isCancelled, currentSession?.id == session.id else { return }
         restoredWorkspaceRevision = connection?.projectContextRevision
-        let didLoadMessages = await loadMessages()
+        let didLoadMessages = await loadMessages(previewNewestPage: usesV2SessionAPI && session.revert == nil)
         guard !Task.isCancelled, currentSession?.id == session.id else { return }
         let permissionRecovered = await recoverPendingPermission()
         let questionRecovered = await recoverPendingQuestions()
@@ -1977,14 +2055,72 @@ final class ChatClient: SSEEventHandlerDelegate {
         }
     }
 
+    /// Builds `ChatMessage` objects for a loaded transcript, keeping the
+    /// existing object for any message whose server snapshot is unchanged.
+    /// Conversion is main-actor work, so a long cold load pauses briefly between
+    /// batches to let scrolling and input run.
+    func buildLoadedMessages(
+        from prepared: [PreparedTranscript.PreparedMessage]
+    ) async -> (messages: [ChatMessage], reusedIDs: Set<String>) {
+        var existingByID: [String: ChatMessage] = [:]
+        for message in messages where message.sourceFingerprint != nil {
+            existingByID[message.id] = message
+        }
+        var built: [ChatMessage] = []
+        built.reserveCapacity(prepared.count)
+        var reusedIDs = Set<String>()
+        var deadline = ContinuousClock.now + .milliseconds(4)
+        for item in prepared {
+            if ContinuousClock.now >= deadline {
+                await Task.yield()
+                if Task.isCancelled { break }
+                deadline = .now + .milliseconds(4)
+            }
+            if let fingerprint = item.fingerprint,
+               let existing = existingByID[item.source.id],
+               existing.sourceFingerprint == fingerprint,
+               !existing.isStreaming,
+               pendingAssistantMessage !== existing,
+               finalizingAssistantMessages[existing.id] == nil {
+                built.append(existing)
+                reusedIDs.insert(existing.id)
+                continue
+            }
+            built.append(MessagesService.makeChatMessage(from: item))
+        }
+        return (built, reusedIDs)
+    }
+
     @discardableResult
-    func loadMessages(syncModelSelection: Bool = true) async -> Bool {
+    func loadMessages(syncModelSelection: Bool = true, previewNewestPage: Bool = false) async -> Bool {
         guard !isOfflinePreviewMode, let session = currentSession else { return false }
         let generation = streamSynchronizationGeneration
         let revision = connection?.projectContextRevision
-        let isCurrent = { !Task.isCancelled && self.currentSession?.id == session.id
-            && self.streamSynchronizationGeneration == generation
-            && self.connection?.projectContextRevision == revision }
+        let isCurrent: @MainActor @Sendable () -> Bool = {
+            !Task.isCancelled && self.currentSession?.id == session.id
+                && self.streamSynchronizationGeneration == generation
+                && self.connection?.projectContextRevision == revision
+        }
+        let preview: (@MainActor @Sendable ([OCTranscriptEntry]) -> Void)?
+        if previewNewestPage {
+            preview = { entries in
+                guard isCurrent(), self.currentSession?.revert == nil,
+                      self.messages.isEmpty, self.contextEntries.isEmpty,
+                      self.pendingAssistantMessage == nil else { return }
+                self.isStreamSynchronized = false
+                self.openingPreview = MessagesService.transcript(from: Array(entries.suffix(self.displayLimit)))
+                self.timelineVersion &+= 1
+                self.scrollAnchor &+= 1
+            }
+        } else {
+            preview = nil
+        }
+        defer {
+            if previewNewestPage, streamSynchronizationGeneration == generation, openingPreview != nil {
+                openingPreview = nil
+                timelineVersion &+= 1
+            }
+        }
 
         // Read the inbox before the transcript: an entry delivered in between
         // then appears in both and is shown once, rather than in neither.
@@ -1992,9 +2128,16 @@ final class ChatClient: SSEEventHandlerDelegate {
         do {
             inboxRecovered = await recoverSessionInbox() == .current
             guard isCurrent() else { return false }
-            let transcript = try await messagesService!.loadTranscript(sessionID: session.id)
-            let loaded = transcript.messages
+            let prepared = try await messagesService!.loadPreparedTranscript(sessionID: session.id, preview: preview)
             guard isCurrent() else { return false }
+            let built = await buildLoadedMessages(from: prepared.messages)
+            guard isCurrent() else { return false }
+            let transcript = SessionTranscript(
+                messages: built.messages,
+                contextEntries: prepared.contextEntries,
+                entryOrder: prepared.entryOrder
+            )
+            let loaded = transcript.messages
             resolveCompactionFromTranscript(transcript, sessionID: session.id)
             let loadedIDs = Set(transcript.entryOrder)
             queuedPrompts.removeAll { prompt in
@@ -2016,9 +2159,12 @@ final class ChatClient: SSEEventHandlerDelegate {
                 }
                 visibleMessages = Self.messagesBeforeRevert(mergedMessages, revert: revert)
             }
-            prepareTurnDiffRefresh(for: visibleMessages)
+            // An unchanged message keeps its object, so its resolved turn diff
+            // stays valid and is not requested again.
+            prepareTurnDiffRefresh(for: visibleMessages.filter { !built.reusedIDs.contains($0.id) })
             preserveTurnFileChanges(in: visibleMessages)
             let visibleIDs = Set(visibleOrder)
+            openingPreview = nil
             replaceTranscript(SessionTranscript(messages: visibleMessages,
                 contextEntries: transcript.contextEntries.filter { visibleIDs.contains($0.id) },
                 entryOrder: visibleOrder))
@@ -2091,7 +2237,9 @@ final class ChatClient: SSEEventHandlerDelegate {
 
         isUndoingMessage = true
         defer { isUndoingMessage = false }
+        invalidateContextWindow()
 
+        defer { Task { await refreshContextWindow() } }
         do {
             let revertedSession = try await messagesService.revertMessage(
                 sessionID: session.id,
@@ -2346,6 +2494,7 @@ final class ChatClient: SSEEventHandlerDelegate {
         resolvedTurnDiffAssistantIDs.removeAll()
         turnFileDetailCache.removeAll()
         turnFileDetailCacheOrder.removeAll()
+        openingPreview = nil
         pendingAssistantMessage = nil
         contextEntries = []
         canonicalCompactionIDs = []
@@ -2616,6 +2765,25 @@ final class ChatClient: SSEEventHandlerDelegate {
         }
     }
 
+    /// Opening a chat requests one diff per displayed assistant message and the
+    /// replies land within milliseconds of each other. Each reply used to bump
+    /// the timeline on its own, rebuilding every row once per reply. Replies
+    /// that arrive together now share one rebuild.
+    private func scheduleTurnDiffTimelineRefresh() {
+        guard turnDiffTimelineRefreshTask == nil else { return }
+        turnDiffTimelineRefreshTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: Self.turnDiffTimelineRefreshDelay)
+            guard let self else { return }
+            guard !Task.isCancelled else { return }
+            turnDiffTimelineRefreshTask = nil
+            timelineVersion &+= 1
+            contentVersion &+= 1
+        }
+    }
+
+    @ObservationIgnored private var turnDiffTimelineRefreshTask: Task<Void, Never>?
+    private static let turnDiffTimelineRefreshDelay: Duration = .milliseconds(60)
+
     private func loadTurnDiffSummary(for message: ChatMessage, sessionID: String) async {
         defer { turnDiffTasksByAssistantID.removeValue(forKey: message.id) }
 
@@ -2639,8 +2807,7 @@ final class ChatClient: SSEEventHandlerDelegate {
                 message.setTurnFileChanges(files.map(TurnFileChangeSummary.init(file:)))
                 resolvedTurnDiffAssistantIDs.insert(message.id)
                 if !files.isEmpty {
-                    timelineVersion &+= 1
-                    contentVersion &+= 1
+                    scheduleTurnDiffTimelineRefresh()
                 }
                 return
             } catch is CancellationError {
@@ -2652,7 +2819,7 @@ final class ChatClient: SSEEventHandlerDelegate {
                     continue
                 }
 
-                resolvedTurnDiffAssistantIDs.insert(message.id)
+                // Leave the ID unresolved so a later refresh can retry even for a reused row.
                 Logger.chat.warning(
                     "Failed to load turn diff for assistant message \(message.id, privacy: .public): \(error.localizedDescription, privacy: .public)"
                 )
@@ -5657,6 +5824,7 @@ final class ChatClient: SSEEventHandlerDelegate {
         cancelTimelineInvalidation()
         discardAllBufferedStreamingUpdates()
         streamingMessageIDRemaps.removeAll()
+        openingPreview = nil
         pendingAssistantMessage = nil
         contextEntries = []
         canonicalCompactionIDs = []

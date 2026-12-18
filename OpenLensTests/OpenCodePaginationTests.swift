@@ -3,6 +3,40 @@ import Testing
 @testable import OpenLens
 
 struct OpenCodePaginationTests {
+    @MainActor
+    @Test func openingPreviewPrecedesOlderPagesAndKeepsChronologicalOrder() async throws {
+        let path = "/api/session/session-1/message"
+        let transport = V2PaginationTransport(pages: [
+            .init(path: path, cursor: nil, body: messagePage(ids: ["m4", "m3"], next: "older")),
+            .init(path: path, cursor: "older", body: messagePage(ids: ["m3", "m2", "m1"], next: nil)),
+        ])
+        let client = try await v2Client(transport: transport)
+        var previews: [[String]] = []
+        let entries = try await client.listTranscript(sessionID: "session-1") { page in
+            #expect(transport.recordedRequests().count == 2)
+            previews.append(page.map(\.id))
+        }
+        #expect(previews == [["m3", "m4"]])
+        #expect(entries.map(\.id) == ["m1", "m2", "m3", "m4"])
+        let requests = Array(transport.recordedRequests().dropFirst())
+        #expect(requests.first?.queryItems["order"] == "desc")
+        #expect(requests.last?.queryItems["order"] == nil)
+        #expect(requests.last?.cursor == "older")
+    }
+
+    @MainActor
+    @Test func singlePageOpenDoesNotPublishTwice() async throws {
+        let transport = V2PaginationTransport(pages: [
+            .init(path: "/api/session/session-1/message", cursor: nil,
+                  body: messagePage(ids: ["m2", "m1"], next: nil)),
+        ])
+        let client = try await v2Client(transport: transport)
+        let entries = try await client.listTranscript(sessionID: "session-1") { _ in
+            Issue.record("Unexpected partial transcript")
+        }
+        #expect(entries.map(\.id) == ["m1", "m2"])
+    }
+
     @Test func v2SessionAndMessageListsCollectEveryPage() async throws {
         let transport = V2PaginationTransport(pages: [
             .init(path: "/api/session", cursor: nil, body: sessionPage(ids: (0..<100).map { "session-\($0)" }, next: "sessions-page-2")),

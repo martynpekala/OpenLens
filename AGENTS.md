@@ -28,18 +28,16 @@
 - Load multiple skills only when the task genuinely spans multiple areas.
 
 ## Verification
-- When app, widget, or test code changes, run `./scripts/test-ios.sh` from the repo root. It generates the project, builds for testing, and runs the full suite with bounded waits, a simulator lock, and one startup recovery attempt.
-- For focused iteration, use `./scripts/test-ios.sh --only-testing OpenLensTests/<Suite>`; add `--skip-build` only when the build already includes all current source changes. Finish with a full-suite run. See `CONTRIBUTING.md`'s Verification section for timeout options and log locations.
-- Route command-line test runs through this script and keep Xcode's test action idle on the same simulator. The lock coordinates cooperating scripts across agents, terminals, and worktrees.
-- The script preserves failed attempts and retries only startup failures before tests begin. Report assertion failures, execution timeouts after tests begin, or an exhausted recovery attempt as failed verification, with the saved log/result bundle; resolve the failure before rerunning.
-- Keep the simulator booted between successful runs. Recovery stops only the script's own command processes and restarts the selected simulator.
+- When app, widget, or test code changes, run from the repo root: `xcodegen generate && xcodebuild test -project OpenLens.xcodeproj -scheme OpenLens -destination 'platform=iOS Simulator,name=iPhone 18 Pro' CODE_SIGNING_ALLOWED=NO`. CI runs the same steps (`.github/workflows/ci.yml`).
+- For focused iteration add `-only-testing:OpenLensTests/<Suite>` to the `xcodebuild test` command. Finish with a full-suite run. See `CONTRIBUTING.md`'s Verification section.
+- Keep Xcode's test action idle on the same simulator while a command-line run is in progress.
 - Tests are hosted in the iOS app, so they cannot run without a simulator unless the app is signed for "My Mac (Designed for iPad)".
-- Use the local booted `iPhone 18 Pro` simulator (`3FF30CD5-BEE0-46D5-BAB0-D9175B154824`) for OpenLens verification unless the user explicitly asks for another destination.
+- Use the `iPhone 18 Pro` simulator for OpenLens verification unless the user explicitly asks for another destination.
 
 ## Token Efficiency
 - Search first, then read only the line ranges you need; do not re-read files that have not changed.
-- Run the narrowest test first (`--only-testing`); run the full suite once at the end.
-- Never run raw `xcodebuild` test/build output into the conversation; use `./scripts/test-ios.sh` and read saved logs only on failure, filtered (`grep -E "error:|failed"`).
+- Run the narrowest test first (`-only-testing:`); run the full suite once at the end.
+- Never stream raw `xcodebuild` output into the conversation; redirect it to a log file, and on failure read the log filtered (`grep -E "error:|failed"`).
 - Wait inside one command (`gh pr checks --watch`, an `until` loop) instead of repeated sleep-and-check turns.
 - Delegate broad, self-contained searches to a subagent on a small, fast model; keep the main model for decisions and edits.
 - Before adding code, check whether the codebase, the Swift standard library, or an Apple framework already solves it. Prefer the smallest working change.
