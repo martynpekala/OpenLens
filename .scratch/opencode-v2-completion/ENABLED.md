@@ -330,7 +330,7 @@ Commits: `38056c4` on `session-search`.
 - The server treats `%` and `_` as wildcards and older v2 servers may ignore `search`. Every result is narrowed to a literal, case- and diacritic-insensitive title match, so `50%` finds only titles containing `50%`. Pages that filter to nothing are skipped until a match or the end.
 - Empty results, a failed search (with Try Again) and a v1 server are distinct. On v1 the field filters the loaded sessions locally.
 - Scope is titles only, not message text.
-- Not done: the archived filter (v2.4-features/05) is not applied yet. No screenshot or live-server check; the behaviour is covered by Swift Testing on the HTTP boundary.
+- Not done: the archived filter (v2.4-features/05) is not applied yet. No live-server check. The screenshot is from screenshot mode, where the v1 local filter applies, not the server path; it is in `.scratch/opencode-v2-4-server-features/screenshots/15-session-search.png`.
 
 Verification: `OpenCodePaginationTests` (query parameters, cursor paging, literal narrowing) and the full suite via `./scripts/test-ios.sh`.
 
