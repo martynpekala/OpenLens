@@ -2710,6 +2710,25 @@ final class ChatClient: SSEEventHandlerDelegate {
         }
     }
 
+    /// Opening a chat requests one diff per displayed assistant message and the
+    /// replies land within milliseconds of each other. Each reply used to bump
+    /// the timeline on its own, rebuilding every row once per reply. Replies
+    /// that arrive together now share one rebuild.
+    private func scheduleTurnDiffTimelineRefresh() {
+        guard turnDiffTimelineRefreshTask == nil else { return }
+        turnDiffTimelineRefreshTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: Self.turnDiffTimelineRefreshDelay)
+            guard let self else { return }
+            turnDiffTimelineRefreshTask = nil
+            guard !Task.isCancelled else { return }
+            timelineVersion &+= 1
+            contentVersion &+= 1
+        }
+    }
+
+    @ObservationIgnored private var turnDiffTimelineRefreshTask: Task<Void, Never>?
+    private static let turnDiffTimelineRefreshDelay: Duration = .milliseconds(60)
+
     private func loadTurnDiffSummary(for message: ChatMessage, sessionID: String) async {
         defer { turnDiffTasksByAssistantID.removeValue(forKey: message.id) }
 
@@ -2733,8 +2752,7 @@ final class ChatClient: SSEEventHandlerDelegate {
                 message.setTurnFileChanges(files.map(TurnFileChangeSummary.init(file:)))
                 resolvedTurnDiffAssistantIDs.insert(message.id)
                 if !files.isEmpty {
-                    timelineVersion &+= 1
-                    contentVersion &+= 1
+                    scheduleTurnDiffTimelineRefresh()
                 }
                 return
             } catch is CancellationError {

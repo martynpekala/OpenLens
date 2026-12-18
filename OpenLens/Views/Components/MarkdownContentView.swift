@@ -61,6 +61,13 @@ struct MarkdownContentView: View {
         self.prepared = prepared
         self.foregroundColor = foregroundColor
         self.usesRetroTypography = usesRetroTypography
+        _visibleBlockCount = State(
+            initialValue: MarkdownExpansionStore.count(for: Self.expansionKey(prepared.cacheKey))
+        )
+    }
+
+    private static func expansionKey(_ documentKey: Int, block: Int? = nil) -> String {
+        block.map { "\(documentKey)-\($0)" } ?? "\(documentKey)"
     }
 
     /// The completion runs on the main queue, but all O(n) work (hashing,
@@ -148,6 +155,7 @@ struct MarkdownContentView: View {
                     } else {
                         visibleBlockCount = next
                     }
+                    MarkdownExpansionStore.set(visibleBlockCount, for: Self.expansionKey(prepared.cacheKey))
                 } label: {
                     HStack(spacing: 6) {
                         Image(systemName: "chevron.down")
@@ -468,6 +476,7 @@ struct MarkdownContentView: View {
 
         case .codeBlock(let language, let chunks):
             MarkdownCodeBlockView(
+                expansionKey: Self.expansionKey(prepared.cacheKey, block: block.id),
                 language: language,
                 chunks: chunks,
                 foregroundColor: foregroundColor,
@@ -482,6 +491,7 @@ struct MarkdownContentView: View {
         case .unorderedList(let fragments),
              .orderedList(let fragments):
             MarkdownListBlockView(
+                expansionKey: Self.expansionKey(prepared.cacheKey, block: block.id),
                 fragments: fragments,
                 foregroundColor: foregroundColor,
                 usesRetroTypography: usesRetroTypography
@@ -489,6 +499,7 @@ struct MarkdownContentView: View {
 
         case .blockquote(let fragments):
             MarkdownBlockquoteView(
+                expansionKey: Self.expansionKey(prepared.cacheKey, block: block.id),
                 fragments: fragments,
                 usesRetroTypography: usesRetroTypography
             )
@@ -539,7 +550,17 @@ private struct MarkdownListBlockView: View {
     let foregroundColor: Color
     let usesRetroTypography: Bool
 
+    let expansionKey: String
+
     @State private var visibleFragmentCount: Int?
+
+    init(expansionKey: String, fragments: [MarkdownContentView.ListFragment], foregroundColor: Color, usesRetroTypography: Bool) {
+        self.expansionKey = expansionKey
+        self.fragments = fragments
+        self.foregroundColor = foregroundColor
+        self.usesRetroTypography = usesRetroTypography
+        _visibleFragmentCount = State(initialValue: MarkdownExpansionStore.count(for: expansionKey))
+    }
 
     private var shownFragmentCount: Int {
         min(visibleFragmentCount ?? Self.initialFragmentLimit, fragments.count)
@@ -573,6 +594,7 @@ private struct MarkdownListBlockView: View {
                         shownFragmentCount + Self.expandStep,
                         fragments.count
                     )
+                    MarkdownExpansionStore.set(visibleFragmentCount, for: expansionKey)
                 } label: {
                     Text(AppText.markdownShowMore(fragments.count - shownFragmentCount))
                         .font(usesRetroTypography ? RetroChatStyle.smallFont : .system(size: 13, weight: .medium))
@@ -594,7 +616,16 @@ private struct MarkdownBlockquoteView: View {
     let fragments: [MarkdownContentView.TextFragment]
     let usesRetroTypography: Bool
 
+    let expansionKey: String
+
     @State private var visibleFragmentCount: Int?
+
+    init(expansionKey: String, fragments: [MarkdownContentView.TextFragment], usesRetroTypography: Bool) {
+        self.expansionKey = expansionKey
+        self.fragments = fragments
+        self.usesRetroTypography = usesRetroTypography
+        _visibleFragmentCount = State(initialValue: MarkdownExpansionStore.count(for: expansionKey))
+    }
 
     private var shownFragmentCount: Int {
         min(visibleFragmentCount ?? Self.initialFragmentLimit, fragments.count)
@@ -630,6 +661,7 @@ private struct MarkdownBlockquoteView: View {
                         shownFragmentCount + Self.expandStep,
                         fragments.count
                     )
+                    MarkdownExpansionStore.set(visibleFragmentCount, for: expansionKey)
                 } label: {
                     Text(AppText.markdownShowMore(fragments.count - shownFragmentCount))
                         .font(usesRetroTypography ? RetroChatStyle.smallFont : .system(size: 13, weight: .medium))
@@ -654,7 +686,18 @@ private struct MarkdownCodeBlockView: View {
     let foregroundColor: Color
     let usesRetroTypography: Bool
 
+    let expansionKey: String
+
     @State private var visibleChunkCount: Int?
+
+    init(expansionKey: String, language: String?, chunks: [String], foregroundColor: Color, usesRetroTypography: Bool) {
+        self.expansionKey = expansionKey
+        self.language = language
+        self.chunks = chunks
+        self.foregroundColor = foregroundColor
+        self.usesRetroTypography = usesRetroTypography
+        _visibleChunkCount = State(initialValue: MarkdownExpansionStore.count(for: expansionKey))
+    }
 
     private var shownChunkCount: Int {
         min(visibleChunkCount ?? Self.initialChunkLimit, chunks.count)
@@ -692,6 +735,7 @@ private struct MarkdownCodeBlockView: View {
                         shownChunkCount + Self.expandStep,
                         chunks.count
                     )
+                    MarkdownExpansionStore.set(visibleChunkCount, for: expansionKey)
                 } label: {
                     Text(AppText.markdownShowMore(chunks.count - shownChunkCount))
                         .font(usesRetroTypography ? RetroChatStyle.smallFont : .system(size: 13, weight: .medium))
@@ -800,6 +844,32 @@ struct DeferredMarkdownTextView: View {
         MarkdownContentView.prepare(text) { candidate in
             guard requestID == nextRequestID else { return }
             prepared = candidate
+        }
+    }
+}
+
+/// Remembers how far a person expanded a truncated Markdown block. A row that
+/// scrolls out of the lazy stack loses its `@State`; without this it comes back
+/// at its truncated height and shifts everything below it. Keys combine the
+/// document's content hash with the block's index, so identical text expands
+/// together. Bounded, oldest entry evicted first.
+@MainActor
+enum MarkdownExpansionStore {
+    private static let capacity = 256
+    private static var counts: [String: Int] = [:]
+    private static var order: [String] = []
+
+    static func count(for key: String) -> Int? {
+        counts[key]
+    }
+
+    static func set(_ count: Int?, for key: String) {
+        guard let count else { return }
+        if counts.updateValue(count, forKey: key) == nil {
+            order.append(key)
+            if order.count > capacity {
+                counts.removeValue(forKey: order.removeFirst())
+            }
         }
     }
 }

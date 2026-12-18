@@ -2367,6 +2367,30 @@ struct ChatTimelineItem: Identifiable {
     }
 }
 
+/// Two items are equal when the row they produce would be identical: same
+/// message and projection objects, same segment, same context record. Row
+/// views observe their message, so changes inside a message do not need the
+/// item to differ. Lets the chat skip re-assigning an unchanged timeline.
+extension ChatTimelineItem: Equatable {
+    static func == (lhs: ChatTimelineItem, rhs: ChatTimelineItem) -> Bool {
+        guard lhs.id == rhs.id, lhs.animatesSubagentStatus == rhs.animatesSubagentStatus else { return false }
+        switch (lhs.content, rhs.content) {
+        case (.context(let l), .context(let r)):
+            return l == r
+        case (.message(let l), .message(let r)):
+            return l === r
+        case (.assistantSegment(let lm, let ls), .assistantSegment(let rm, let rs)):
+            return lm === rm && ls.id == rs.id
+        case (.streamingAssistantText(let lm, let lp), .streamingAssistantText(let rm, let rp)):
+            return lm === rm && lp === rp
+        case (.turnFileChanges(let l), .turnFileChanges(let r)):
+            return l === r
+        default:
+            return false
+        }
+    }
+}
+
 enum ChatTimeline {
     static func items(
         from messages: [ChatMessage],

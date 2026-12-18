@@ -44,7 +44,7 @@ struct SessionTranscript {
     let entryOrder: [String]
 }
 
-nonisolated struct SessionContextEntry: Decodable, Identifiable, Sendable {
+nonisolated struct SessionContextEntry: Decodable, Identifiable, Sendable, Equatable {
     enum Kind: String, Decodable, Sendable {
         case model = "model-switched"
         case agent = "agent-switched"
