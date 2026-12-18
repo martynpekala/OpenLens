@@ -859,18 +859,27 @@ final class ChatClient: SSEEventHandlerDelegate {
     private func rebuildDisplayedMessages() {
         // Match each launch to the nearest later result for its child in
         // canonical order. Earlier outcomes cannot finish a reused session.
-        let contextsByID = Dictionary(contextEntries.map { ($0.id, $0) }, uniquingKeysWith: { _, latest in latest })
-        var messagesByID = Dictionary(grouping: messages, by: \.id)
-        if let pending = pendingAssistantMessage { messagesByID[pending.id, default: []].append(pending) }
-        var seen = Set<String>()
-        let order = (transcriptEntryOrder + messages.map(\.id) + (pendingAssistantMessage.map { [$0.id] } ?? []))
-            .filter { seen.insert($0).inserted }
-        var childResults: [String: SubagentResultState] = [:]
-        for id in order.reversed() {
-            if let result = contextsByID[id]?.subagentResult, let childID = result.childID, let state = result.state {
-                childResults[childID] = state
+        let hasChildResults = contextEntries.contains {
+            $0.subagentResult?.childID != nil && $0.subagentResult?.state != nil
+        }
+        if hasChildResults {
+            let contextsByID = Dictionary(contextEntries.map { ($0.id, $0) }, uniquingKeysWith: { _, latest in latest })
+            var messagesByID = Dictionary(grouping: messages, by: \.id)
+            if let pending = pendingAssistantMessage { messagesByID[pending.id, default: []].append(pending) }
+            var seen = Set<String>()
+            let order = (transcriptEntryOrder + messages.map(\.id) + (pendingAssistantMessage.map { [$0.id] } ?? []))
+                .filter { seen.insert($0).inserted }
+            var childResults: [String: SubagentResultState] = [:]
+            for id in order.reversed() {
+                if let result = contextsByID[id]?.subagentResult, let childID = result.childID, let state = result.state {
+                    childResults[childID] = state
+                }
+                for message in messagesByID[id] ?? [] { message.reconcileSubagentResults(childResults) }
             }
-            for message in messagesByID[id] ?? [] { message.reconcileSubagentResults(childResults) }
+        } else {
+            // No outcome to apply: only clear results a message still carries.
+            for message in messages { message.reconcileSubagentResults([:]) }
+            pendingAssistantMessage?.reconcileSubagentResults([:])
         }
         var result: [ChatMessage]
         if contextEntries.isEmpty {
@@ -2013,6 +2022,44 @@ final class ChatClient: SSEEventHandlerDelegate {
         }
     }
 
+    /// Builds `ChatMessage` objects for a loaded transcript, keeping the
+    /// existing object for any message whose server snapshot is unchanged.
+    /// Conversion is main-actor work, so a long cold load pauses briefly between
+    /// batches to let scrolling and input run.
+    func buildLoadedMessages(
+        from prepared: [PreparedTranscript.PreparedMessage]
+    ) async -> (messages: [ChatMessage], reusedIDs: Set<String>) {
+        var existingByID: [String: ChatMessage] = [:]
+        for message in messages where message.sourceFingerprint != nil {
+            existingByID[message.id] = message
+        }
+        var built: [ChatMessage] = []
+        built.reserveCapacity(prepared.count)
+        var reusedIDs = Set<String>()
+        var convertedSincePause = 0
+        for item in prepared {
+            if let fingerprint = item.fingerprint,
+               let existing = existingByID[item.source.id],
+               existing.sourceFingerprint == fingerprint,
+               !existing.isStreaming,
+               pendingAssistantMessage !== existing,
+               finalizingAssistantMessages[existing.id] == nil {
+                built.append(existing)
+                reusedIDs.insert(existing.id)
+                continue
+            }
+            built.append(MessagesService.makeChatMessage(from: item))
+            convertedSincePause += 1
+            if convertedSincePause >= Self.loadConversionBatchSize {
+                convertedSincePause = 0
+                try? await Task.sleep(for: .milliseconds(1))
+            }
+        }
+        return (built, reusedIDs)
+    }
+
+    private static let loadConversionBatchSize = 25
+
     @discardableResult
     func loadMessages(syncModelSelection: Bool = true) async -> Bool {
         guard !isOfflinePreviewMode, let session = currentSession else { return false }
@@ -2028,9 +2075,16 @@ final class ChatClient: SSEEventHandlerDelegate {
         do {
             inboxRecovered = await recoverSessionInbox() == .current
             guard isCurrent() else { return false }
-            let transcript = try await messagesService!.loadTranscript(sessionID: session.id)
-            let loaded = transcript.messages
+            let prepared = try await messagesService!.loadPreparedTranscript(sessionID: session.id)
             guard isCurrent() else { return false }
+            let built = await buildLoadedMessages(from: prepared.messages)
+            guard isCurrent() else { return false }
+            let transcript = SessionTranscript(
+                messages: built.messages,
+                contextEntries: prepared.contextEntries,
+                entryOrder: prepared.entryOrder
+            )
+            let loaded = transcript.messages
             resolveCompactionFromTranscript(transcript, sessionID: session.id)
             let loadedIDs = Set(transcript.entryOrder)
             queuedPrompts.removeAll { prompt in
@@ -2052,7 +2106,9 @@ final class ChatClient: SSEEventHandlerDelegate {
                 }
                 visibleMessages = Self.messagesBeforeRevert(mergedMessages, revert: revert)
             }
-            prepareTurnDiffRefresh(for: visibleMessages)
+            // An unchanged message keeps its object, so its resolved turn diff
+            // stays valid and is not requested again.
+            prepareTurnDiffRefresh(for: visibleMessages.filter { !built.reusedIDs.contains($0.id) })
             preserveTurnFileChanges(in: visibleMessages)
             let visibleIDs = Set(visibleOrder)
             replaceTranscript(SessionTranscript(messages: visibleMessages,
