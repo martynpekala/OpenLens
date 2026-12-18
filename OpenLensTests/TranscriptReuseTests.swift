@@ -22,16 +22,25 @@ struct TranscriptReuseTests {
         #expect(a.fingerprint != edited.fingerprint)
     }
 
+    @MainActor
     @Test func preparedConversionMatchesDirectConversion() throws {
         let message = try server("m1", text: "hello")
-        let viaPrepared = MainActor.assumeIsolated {
-            MessagesService.makeChatMessage(from: prepared([message])[0])
-        }
-        let direct = MainActor.assumeIsolated { MessagesService.convert(message) }
+        let viaPrepared = MessagesService.makeChatMessage(from: prepared([message])[0])
+        let direct = MessagesService.convert(message)
+        #expect(viaPrepared.content == direct.content && viaPrepared.id == direct.id)
+        #expect(viaPrepared.sourceFingerprint != nil)
+        #expect(direct.sourceFingerprint == nil)
+    }
 
-        #expect(MainActor.assumeIsolated { viaPrepared.content == direct.content && viaPrepared.id == direct.id })
-        #expect(MainActor.assumeIsolated { viaPrepared.sourceFingerprint != nil })
-        #expect(MainActor.assumeIsolated { direct.sourceFingerprint == nil })
+    @MainActor
+    @Test func locallyMutatedMessageDoesNotMasqueradeAsTheServerSnapshot() async throws {
+        let chat = ChatClient(demoMode: true)
+        let snapshot = prepared([try server("m1", text: "original")])
+        chat.messages = await chat.buildLoadedMessages(from: snapshot).messages
+        chat.messages[0].content = "local edit"
+        let refresh = await chat.buildLoadedMessages(from: snapshot)
+        #expect(refresh.reusedIDs.isEmpty)
+        #expect(refresh.messages.first?.content == "original")
     }
 
     @MainActor

@@ -386,15 +386,27 @@ actor OpenCodeClient {
         }
     }
 
-    func listTranscript(sessionID: String, limit: Int? = nil) async throws -> [OCTranscriptEntry] {
+    /// On cold open, publish a presentation-only preview while older pages load.
+    /// Always project the final snapshot in chronological order across page boundaries.
+    func listTranscript(
+        sessionID: String,
+        limit: Int? = nil,
+        preview: (@MainActor @Sendable ([OCTranscriptEntry]) -> Void)? = nil
+    ) async throws -> [OCTranscriptEntry] {
         if usesV2 {
+            let newestFirst = preview != nil
             let entries: [OCV2SessionMessage] = try await getAllV2Pages(
                 endpoint: "/api/session/\(sessionID)/message",
                 limit: limit ?? Self.v2PageSize,
-                order: "asc",
-                includesLocation: false
+                order: newestFirst ? "desc" : "asc",
+                includesLocation: false,
+                onFirstPage: { page in
+                    guard let preview else { return }
+                    let entries = OCTranscriptEntry.projectV2(Array(page.reversed()), sessionID: sessionID)
+                    await preview(entries)
+                }
             )
-            return OCTranscriptEntry.projectV2(entries, sessionID: sessionID)
+            return OCTranscriptEntry.projectV2(newestFirst ? Array(entries.reversed()) : entries, sessionID: sessionID)
         }
         var path = "/session/\(sessionID)/message"
         if let limit { path += "?limit=\(limit)" }
@@ -1540,7 +1552,8 @@ actor OpenCodeClient {
         order: String,
         includesLocation: Bool = true,
         allowsEmptyContinuationPages: Bool = false,
-        queryItems filters: [URLQueryItem] = []
+        queryItems filters: [URLQueryItem] = [],
+        onFirstPage: (([T]) async -> Void)? = nil
     ) async throws -> [T] {
         var values: [T] = []
         var cursor: String?
@@ -1572,6 +1585,10 @@ actor OpenCodeClient {
                 continue
             }
 
+            if cursor == nil, next != nil, let onFirstPage {
+                await onFirstPage(page.values)
+                try Task.checkCancellation()
+            }
             values.append(contentsOf: page.values)
             guard let next else {
                 return values

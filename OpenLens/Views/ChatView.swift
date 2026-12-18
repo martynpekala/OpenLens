@@ -16,6 +16,7 @@ struct ChatView: View {
 
     @Bindable var chatClient: ChatClient
     let initialSession: OCSession?
+    let isOpening: Bool
 
     @FocusState private var isInputFocused: Bool
     @GestureState private var isInputBarPressed = false
@@ -66,9 +67,10 @@ struct ChatView: View {
               isOnScreen: isOnScreen)
     }
 
-    init(chatClient: ChatClient, initialSession: OCSession? = nil) {
+    init(chatClient: ChatClient, initialSession: OCSession? = nil, isOpening: Bool = false) {
         self._chatClient = Bindable(wrappedValue: chatClient)
         self.initialSession = initialSession
+        self.isOpening = isOpening
     }
 
     private static let undoSlashAction = WorkspaceSlashActionItem(
@@ -181,6 +183,8 @@ struct ChatView: View {
         }
         // Initial load: ensure session is loaded when view appears
         .task {
+            // loadSession already owns recovery while the first page is on screen.
+            guard !isOpening else { return }
             chatClient.setupSSEHandlers()
             if initialSession == nil {
                 await chatClient.ensureSession()
@@ -2823,13 +2827,15 @@ private struct ChatMessagesListView: View {
     @State private var lastHandledContentVersion: UInt?
     @State private var followLatest = true
     @State private var scrollInteraction = ChatScrollInteraction.idle
-    @State private var scrollState = ChatScrollState.initial
+    @State private var isAtBottom = false
+    @State private var isPastVisibilityThreshold = false
     @State private var repinGuard = ChatRepinGuard()
+    @State private var expansionScope = UUID()
     @State private var pendingForcedScroll = false
     @State private var paginationRestoreAnchorID: String?
     @State private var timelineItems: [ChatTimelineItem] = []
 
-    private let bottomAnchorID = "bottom"
+    @State private var scrollPosition = ScrollPosition()
     private let streamingScrollInterval: TimeInterval = 0.18
     private let settledBottomTolerance: CGFloat = 8
     private let scrollToBottomVisibilityThreshold: CGFloat = 56
@@ -2856,6 +2862,9 @@ private struct ChatMessagesListView: View {
 
                         ForEach(timelineItems) { item in
                             timelineRow(item)
+                                .environment(\.markdownRowScope, MarkdownRowScope(
+                                    list: expansionScope, session: chatClient.currentSession?.id, row: item.id
+                                ))
                         }
 
                         let queuePositions = QueuedPrompt.queuePositions(chatClient.queuedPrompts)
@@ -2873,24 +2882,22 @@ private struct ChatMessagesListView: View {
 
                     Color.clear
                         .frame(height: 17)
-                        .id(bottomAnchorID)
                         .padding(.horizontal, 16)
 
                     ChatStreamingAutoFollowObserver(
                         chatClient: chatClient,
-                        proxy: proxy,
-                        bottomAnchorID: bottomAnchorID,
+                        scrollPosition: $scrollPosition,
                         minimumInterval: streamingScrollInterval,
-                        settledBottomTolerance: settledBottomTolerance,
                         followLatest: $followLatest,
                         scrollInteraction: $scrollInteraction,
-                        scrollState: $scrollState,
+                        isAtBottom: $isAtBottom,
                         lastHandledContentVersion: $lastHandledContentVersion,
                         lastAutoScrollDate: $lastAutoScrollDate
                     )
                     .frame(width: 0, height: 0)
                     .accessibilityHidden(true)
                 }
+                .scrollPosition($scrollPosition)
                 .defaultScrollAnchor(ScreenshotFixtures.scrollsToContextDetailsEnd ? .bottom : nil)
                 .onScrollGeometryChange(for: ChatScrollState.self) { geometry in
                     ChatScrollPolicy.state(
@@ -2903,18 +2910,16 @@ private struct ChatMessagesListView: View {
                         visibilityThreshold: scrollToBottomVisibilityThreshold
                     )
                 } action: { _, state in
-                    scrollState = state
-                    if state.isAtBottom {
-                        repinGuard.noteReachedBottom()
-                    }
+                    isAtBottom = state.isAtBottom
+                    isPastVisibilityThreshold = state.isPastVisibilityThreshold
                     if ChatScrollPolicy.shouldRepinToBottom(
                         isLoading: chatClient.isLoading,
                         followLatest: followLatest,
                         interaction: scrollInteraction,
                         isAtBottom: state.isAtBottom,
                         hasPendingRestoration: paginationRestoreAnchorID != nil
-                    ), repinGuard.allowRepin(contentHeight: state.contentHeight) {
-                        scrollToBottom(using: proxy, animated: false, now: Date())
+                    ), repinGuard.allowRepin(target: state.bottomTarget) {
+                        scrollToBottom()
                     }
                 }
                 .onScrollPhaseChange { _, newPhase, context in
@@ -2927,7 +2932,8 @@ private struct ChatMessagesListView: View {
                         settledBottomTolerance: settledBottomTolerance,
                         visibilityThreshold: scrollToBottomVisibilityThreshold
                     )
-                    scrollState = state
+                    isAtBottom = state.isAtBottom
+                    isPastVisibilityThreshold = state.isPastVisibilityThreshold
                     handleScrollPhaseChange(
                         newPhase,
                         state: state,
@@ -2935,7 +2941,7 @@ private struct ChatMessagesListView: View {
                     )
                 }
                 .onChange(of: chatClient.scrollAnchor) {
-                    requestForcedScrollToBottom(using: proxy)
+                    requestForcedScrollToBottom()
                 }
                 .scrollDismissesKeyboard(.interactively)
                 .onTapGesture {
@@ -2947,12 +2953,7 @@ private struct ChatMessagesListView: View {
                         guard scrollInteraction.allowsProgrammaticScroll else { return }
                         pendingForcedScroll = false
                         paginationRestoreAnchorID = nil
-                        scrollToBottom(
-                            using: proxy,
-                            animated: ChatScrollPolicy.shouldAnimateManualScroll(isLoading: chatClient.isLoading),
-                            now: Date(),
-                            forceFollowLatest: true
-                        )
+                        scrollToBottom(forceFollowLatest: true)
                     } label: {
                         scrollToBottomLabel
                     }
@@ -2966,10 +2967,14 @@ private struct ChatMessagesListView: View {
             .animation(.easeOut(duration: 0.18), value: showsScrollToBottomButton)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .onAppear(perform: rebuildTimeline)
-        .onChange(of: chatClient.timelineVersion) { _, _ in
+        .background {
+            ChatTimelineObserver(chatClient: chatClient, rebuild: rebuildTimeline)
+        }
+        .task(id: isAtBottom) {
+            // A single bottom sample during oscillating layout must not rearm the guard.
+            guard isAtBottom else { return }
+            do { try await Task.sleep(for: .milliseconds(250)) } catch { return }
             repinGuard.reset()
-            rebuildTimeline()
         }
         .onChange(of: showThinking) { _, _ in
             rebuildTimeline()
@@ -2984,6 +2989,7 @@ private struct ChatMessagesListView: View {
         let items = chatClient.timelineItems(showsThinking: showThinking)
         // Re-assigning an identical timeline still re-runs the whole body.
         if items != timelineItems {
+            repinGuard.reset()
             timelineItems = items
         }
 #if DEBUG
@@ -3043,30 +3049,21 @@ private struct ChatMessagesListView: View {
         }
     }
 
-    private func scrollToBottom(
-        using proxy: ScrollViewProxy,
-        animated: Bool,
-        now: Date,
-        forceFollowLatest: Bool = false
-    ) {
+    private func scrollToBottom(forceFollowLatest: Bool = false) {
         if forceFollowLatest {
             followLatest = true
             repinGuard.reset()
         }
-
-        lastAutoScrollDate = now
+        lastAutoScrollDate = Date()
         ChatStreamInstrumentation.recordScrollToBottom()
-
-        if animated {
-            withAnimation(.smooth(duration: streamingScrollInterval, extraBounce: 0)) {
-                proxy.scrollTo(bottomAnchorID, anchor: .bottom)
-            }
-        } else {
-            proxy.scrollTo(bottomAnchorID, anchor: .bottom)
+        // Target the real edge. Animating to an estimated lazy-stack anchor
+        // can leave the viewport past the final row after a long jump.
+        withTransaction(Transaction(animation: nil)) {
+            scrollPosition.scrollTo(edge: .bottom)
         }
     }
 
-    private func requestForcedScrollToBottom(using proxy: ScrollViewProxy) {
+    private func requestForcedScrollToBottom() {
         guard followLatest else {
             pendingForcedScroll = false
             return
@@ -3081,12 +3078,7 @@ private struct ChatMessagesListView: View {
 
         pendingForcedScroll = false
         paginationRestoreAnchorID = nil
-        scrollToBottom(
-            using: proxy,
-            animated: false,
-            now: Date(),
-            forceFollowLatest: true
-        )
+        scrollToBottom(forceFollowLatest: true)
     }
 
     private func handleScrollPhaseChange(
@@ -3112,7 +3104,7 @@ private struct ChatMessagesListView: View {
         guard interaction == .idle else { return }
 
         if pendingForcedScroll {
-            requestForcedScrollToBottom(using: proxy)
+            requestForcedScrollToBottom()
             return
         }
 
@@ -3163,7 +3155,7 @@ private struct ChatMessagesListView: View {
         guard !timelineItems.isEmpty else { return false }
         return ChatScrollPolicy.shouldShowScrollToLatest(
             followLatest: followLatest,
-            isPastVisibilityThreshold: scrollState.isPastVisibilityThreshold
+            isPastVisibilityThreshold: isPastVisibilityThreshold
         )
     }
 }
@@ -3351,19 +3343,27 @@ private struct AssistantSegmentTimelineRow: View {
     }
 }
 
+/// Observe version bumps outside the list. Only publish changed row identities.
+private struct ChatTimelineObserver: View {
+    let chatClient: ChatClient
+    let rebuild: () -> Void
+
+    var body: some View {
+        Color.clear.onChange(of: chatClient.timelineVersion, initial: true) { rebuild() }
+    }
+}
+
 /// A deliberately tiny observation subtree for stream ticks. It keeps
 /// auto-follow responsive without causing the parent list to materialize its
 /// complete timeline again for each text-buffer flush.
 private struct ChatStreamingAutoFollowObserver: View {
     @Bindable var chatClient: ChatClient
 
-    let proxy: ScrollViewProxy
-    let bottomAnchorID: String
+    @Binding var scrollPosition: ScrollPosition
     let minimumInterval: TimeInterval
-    let settledBottomTolerance: CGFloat
     @Binding var followLatest: Bool
     @Binding var scrollInteraction: ChatScrollInteraction
-    @Binding var scrollState: ChatScrollState
+    @Binding var isAtBottom: Bool
     @Binding var lastHandledContentVersion: UInt?
     @Binding var lastAutoScrollDate: Date
 
@@ -3386,9 +3386,7 @@ private struct ChatStreamingAutoFollowObserver: View {
                     isLoading: chatClient.isLoading,
                     followLatest: followLatest,
                     interaction: scrollInteraction,
-                    bottomDistance: scrollState.bottomDistance,
-                    bottomOverscroll: scrollState.bottomOverscroll,
-                    settledBottomTolerance: settledBottomTolerance,
+                    isAtBottom: isAtBottom,
                     contentVersion: contentVersion,
                     lastHandledContentVersion: lastHandledContentVersion,
                     now: now,
@@ -3404,30 +3402,21 @@ private struct ChatStreamingAutoFollowObserver: View {
                 // with a fresh animation every ~180 ms keeps the scroll view
                 // in perpetual layout/animation work and can amplify a busy
                 // transcript into visible hitching. Auto-follow is therefore
-                // deliberately immediate; the explicit user action remains
-                // the only animated scroll path.
+                // deliberately immediate.
                 var transaction = Transaction()
                 transaction.animation = nil
                 withTransaction(transaction) {
-                    proxy.scrollTo(bottomAnchorID, anchor: .bottom)
+                    scrollPosition.scrollTo(edge: .bottom)
                 }
             }
     }
 }
 
 struct ChatScrollState: Equatable {
-    var bottomDistance: CGFloat
-    var bottomOverscroll: CGFloat
     var isAtBottom: Bool
     var isPastVisibilityThreshold: Bool
-    var contentHeight: CGFloat = 0
-
-    static let initial = ChatScrollState(
-        bottomDistance: .infinity,
-        bottomOverscroll: 0,
-        isAtBottom: false,
-        isPastVisibilityThreshold: false
-    )
+    /// Half-point buckets for the target offset, independent of scrolling.
+    var bottomTarget: Int
 }
 
 enum ChatScrollInteraction: Equatable {
@@ -3444,37 +3433,18 @@ enum ChatScrollInteraction: Equatable {
     }
 }
 
-/// Bounds the geometry-driven "stay pinned to the bottom" correction.
-///
-/// A repin scrolls, the lazy stack re-measures rows, the content height shifts,
-/// and the geometry callback asks for another repin. On tall rows this can
-/// repeat without end. The guard allows one repin per distinct content height
-/// and caps consecutive repins as a backstop. Callers `reset()` it on user
-/// scroll, new content, or an explicit jump to latest, and call
-/// `noteReachedBottom()` once the view settles at the bottom.
-struct ChatRepinGuard: Equatable {
-    static let maxConsecutiveRepins = 5
+/// Limit corrections until the layout settles or a new scroll is requested.
+struct ChatRepinGuard {
+    static let maximumRepins = 5
+    private var targets: Set<Int> = []
 
-    private var repinnedHeights: Set<Int> = []
-    private(set) var consecutiveRepins = 0
-
-    mutating func allowRepin(contentHeight: CGFloat) -> Bool {
-        guard consecutiveRepins < Self.maxConsecutiveRepins else { return false }
-        // Half-point buckets absorb sub-pixel jitter between layout passes.
-        guard repinnedHeights.insert(Int((contentHeight * 2).rounded())).inserted else {
-            return false
-        }
-        consecutiveRepins += 1
-        return true
-    }
-
-    mutating func noteReachedBottom() {
-        consecutiveRepins = 0
+    mutating func allowRepin(target: Int) -> Bool {
+        guard targets.count < Self.maximumRepins else { return false }
+        return targets.insert(target).inserted
     }
 
     mutating func reset() {
-        repinnedHeights.removeAll()
-        consecutiveRepins = 0
+        targets.removeAll(keepingCapacity: true)
     }
 }
 
@@ -3485,7 +3455,7 @@ enum ChatScrollPolicy {
         contentOffsetY: CGFloat,
         topInset: CGFloat,
         bottomInset: CGFloat
-    ) -> (distance: CGFloat, overscroll: CGFloat) {
+    ) -> (distance: CGFloat, overscroll: CGFloat, target: CGFloat) {
         let minimumOffset = -topInset
         let maximumOffset = max(
             minimumOffset,
@@ -3493,7 +3463,8 @@ enum ChatScrollPolicy {
         )
         return (
             distance: max(0, maximumOffset - contentOffsetY),
-            overscroll: max(0, contentOffsetY - maximumOffset)
+            overscroll: max(0, contentOffsetY - maximumOffset),
+            target: maximumOffset
         )
     }
 
@@ -3514,15 +3485,13 @@ enum ChatScrollPolicy {
             bottomInset: bottomInset
         )
         return ChatScrollState(
-            bottomDistance: metrics.distance,
-            bottomOverscroll: metrics.overscroll,
             isAtBottom: isAtBottom(
                 bottomDistance: metrics.distance,
                 bottomOverscroll: metrics.overscroll,
                 tolerance: settledBottomTolerance
             ),
             isPastVisibilityThreshold: metrics.distance > visibilityThreshold,
-            contentHeight: contentHeight
+            bottomTarget: Int((metrics.target * 2).rounded())
         )
     }
 
@@ -3563,9 +3532,7 @@ enum ChatScrollPolicy {
         isLoading: Bool,
         followLatest: Bool,
         interaction: ChatScrollInteraction,
-        bottomDistance: CGFloat,
-        bottomOverscroll: CGFloat,
-        settledBottomTolerance: CGFloat,
+        isAtBottom: Bool,
         contentVersion: UInt,
         lastHandledContentVersion: UInt?,
         now: Date,
@@ -3575,8 +3542,7 @@ enum ChatScrollPolicy {
         guard isLoading,
               followLatest,
               interaction.allowsProgrammaticScroll,
-              bottomDistance > settledBottomTolerance
-              || bottomOverscroll > settledBottomTolerance,
+              !isAtBottom,
               contentVersion != lastHandledContentVersion else { return false }
         return now.timeIntervalSince(lastAutoScrollDate) >= minimumInterval
     }
@@ -3621,10 +3587,6 @@ enum ChatScrollPolicy {
     ) -> Bool {
         guard !followLatest else { return false }
         return isPastVisibilityThreshold
-    }
-
-    static func shouldAnimateManualScroll(isLoading: Bool) -> Bool {
-        !isLoading
     }
 }
 

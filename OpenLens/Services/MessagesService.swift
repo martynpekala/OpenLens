@@ -52,9 +52,13 @@ final class MessagesService {
     /// Fetch the transcript and do every part of conversion that does not need
     /// the main actor (text joining, model resolution, change fingerprints) off
     /// it. The caller builds or reuses `ChatMessage` objects from the result.
-    func loadPreparedTranscript(sessionID: String) async throws -> PreparedTranscript {
+    func loadPreparedTranscript(
+        sessionID: String,
+        preview: (@MainActor @Sendable ([OCTranscriptEntry]) -> Void)? = nil
+    ) async throws -> PreparedTranscript {
         guard let client = connection.client else { throw OpenCodeError.notConnected }
-        let entries = try await client.listTranscript(sessionID: sessionID)
+        let entries = try await client.listTranscript(sessionID: sessionID, preview: preview)
+        try Task.checkCancellation()
         return await Task.detached(priority: .userInitiated) {
             PreparedTranscript(entries: entries)
         }.value

@@ -482,6 +482,7 @@ final class ChatMessage: Identifiable {
 
     var content: String {
         didSet {
+            sourceFingerprint = nil
             if isStreaming {
                 if !appliesStreamingContentUpdate {
                     materializedContentHasVisibleText = nil
@@ -495,6 +496,7 @@ final class ChatMessage: Identifiable {
     }
     var parts: [OCPart] {
         didSet {
+            sourceFingerprint = nil
             guard !appliesIncrementalPartUpdate else { return }
 
             if !appliesPartRetentionLimits {
@@ -524,6 +526,7 @@ final class ChatMessage: Identifiable {
     }
     var isStreaming: Bool {
         didSet {
+            sourceFingerprint = nil
             if isStreaming {
                 appliesPartRetentionLimits = true
                 _ = discardPermanentlyNonRenderableStreamingPartsIfNeeded()
@@ -544,13 +547,13 @@ final class ChatMessage: Identifiable {
         }
     }
     let createdAt: Date
-    var cost: Double?
-    var tokens: OCTokenUsage?
+    var cost: Double? { didSet { sourceFingerprint = nil } }
+    var tokens: OCTokenUsage? { didSet { sourceFingerprint = nil } }
 
-    var modelID: String?
-    var providerID: String?
-    var finish: String?
-    private(set) var parentUserMessageID: String?
+    var modelID: String? { didSet { sourceFingerprint = nil } }
+    var providerID: String? { didSet { sourceFingerprint = nil } }
+    var finish: String? { didSet { sourceFingerprint = nil } }
+    private(set) var parentUserMessageID: String? { didSet { sourceFingerprint = nil } }
     private(set) var turnFileChanges: [TurnFileChangeSummary]
 
     let streamingTextProjection: StreamingTextProjection
