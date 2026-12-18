@@ -133,13 +133,25 @@ struct FileDiffDetailView: View {
     let file: ReviewFileChange
     /// Embedded in a split layout: no navigation stack or Done button of its own.
     var isEmbedded = false
+    /// Restores the scroll position when the view is rebuilt (for example after folding the device).
+    var initialScrollOffset: CGFloat = 0
+    var onScrollOffsetChange: ((CGFloat) -> Void)?
 
     @Environment(\.dismiss) private var dismiss
     @State private var displayMode: DisplayMode
+    @State private var scrollPosition = ScrollPosition()
+    @State private var hasRestoredScroll = false
 
-    init(file: ReviewFileChange, isEmbedded: Bool = false) {
+    init(
+        file: ReviewFileChange,
+        isEmbedded: Bool = false,
+        initialScrollOffset: CGFloat = 0,
+        onScrollOffsetChange: ((CGFloat) -> Void)? = nil
+    ) {
         self.file = file
         self.isEmbedded = isEmbedded
+        self.initialScrollOffset = initialScrollOffset
+        self.onScrollOffsetChange = onScrollOffsetChange
         _displayMode = State(initialValue: Self.preferredDisplayMode(for: file))
     }
 
@@ -188,6 +200,19 @@ struct FileDiffDetailView: View {
             }
             .padding(.horizontal, 20)
             .padding(.vertical, 20)
+        }
+        .scrollPosition($scrollPosition)
+        .onScrollGeometryChange(for: CGFloat.self) { $0.contentOffset.y } action: { _, offset in
+            if hasRestoredScroll { onScrollOffsetChange?(offset) }
+        }
+        .task {
+            if initialScrollOffset > 1 {
+                // Let the diff lay out before restoring the offset.
+                try? await Task.sleep(for: .milliseconds(150))
+                scrollPosition.scrollTo(y: initialScrollOffset)
+                try? await Task.sleep(for: .milliseconds(100))
+            }
+            hasRestoredScroll = true
         }
         .background(Color.appBackground)
         .onChange(of: file) { oldFile, newFile in
