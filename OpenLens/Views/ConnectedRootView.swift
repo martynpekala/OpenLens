@@ -343,7 +343,7 @@ private struct ConnectedSidebarLayout: View {
             }
         case .settings:
             sidebarNavigationStack(for: .settings) {
-                SettingsView()
+                SettingsSplitView()
             }
         }
     }
@@ -565,5 +565,55 @@ enum SidebarWidth {
             upper = min(upper, max(containerWidth - minimumDetail, minimum))
         }
         return min(max(width, minimum), upper)
+    }
+}
+
+
+/// Wide Settings: the groups on the left, the chosen group's form on the right. The forms themselves are unchanged.
+/// Narrow windows keep the single form.
+struct SettingsSplitView: View {
+    @Environment(AppRouter.self) private var router
+    @Environment(\.connection) private var connection
+    @State private var width: CGFloat = 0
+
+    private var categories: [SettingsCategory] {
+        SettingsCategory.available.filter { category in
+            if category == .connection {
+                switch connection.state {
+                case .connected, .reconnecting, .connecting: return true
+                case .disconnected, .error: return false
+                }
+            }
+            return true
+        }
+    }
+
+    var body: some View {
+        Group {
+            if width >= 640 {
+                HStack(spacing: 0) {
+                    List(categories, selection: Binding(
+                        get: { router.settingsCategory },
+                        set: { if let value = $0 { router.settingsCategory = value } }
+                    )) { category in
+                        Label(category.title, systemImage: category.icon)
+                            .tag(category)
+                    }
+                    .listStyle(.sidebar)
+                    .frame(width: 240)
+                    Divider()
+                    SettingsView(category: categories.contains(router.settingsCategory) ? router.settingsCategory : categories.first)
+                        .id(router.settingsCategory)
+                }
+            } else {
+                SettingsView()
+            }
+        }
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+        .onAppear {
+            if ScreenshotFixtures.isEnabled, let section = SettingsCategory.resolve(ScreenshotFixtures.settingsSection) {
+                router.settingsCategory = section
+            }
+        }
     }
 }
