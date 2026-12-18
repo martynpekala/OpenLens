@@ -1,6 +1,59 @@
 import SwiftUI
 import UIKit
 
+/// File name above its directory, with the change balance beside the name.
+/// The balance never truncates; the name and directory wrap or truncate instead.
+struct FileChangeIdentityView: View {
+    let file: ReviewFileChange
+    var showsBalance = true
+    var directoryLineLimit: Int? = 1
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text(file.fileName)
+                    .font(.system(.subheadline, design: .monospaced, weight: .semibold))
+                    .foregroundStyle(Color.appPrimary)
+                    .lineLimit(2)
+                    .truncationMode(.middle)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                if showsBalance {
+                    HStack(spacing: 6) {
+                        Text("+\(file.additions)")
+                            .foregroundStyle(.green)
+                        Text("-\(file.deletions)")
+                            .foregroundStyle(.red)
+                    }
+                    .font(.system(.footnote, design: .monospaced, weight: .medium))
+                    .fixedSize()
+                }
+            }
+            if let directory = file.directoryPath {
+                Text(directory)
+                    .font(.system(.caption, design: .monospaced))
+                    .foregroundStyle(Color.appSecondary)
+                    .lineLimit(directoryLineLimit)
+                    .truncationMode(.head)
+                    .textSelection(.enabled)
+            }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(accessibilityLabel)
+        .help(file.path)
+    }
+
+    private var accessibilityLabel: String {
+        var parts = [file.fileName]
+        if let directory = file.directoryPath {
+            parts.append("in \(directory)")
+        }
+        if showsBalance {
+            parts.append("\(file.additions) added, \(file.deletions) removed")
+        }
+        return parts.joined(separator: ", ")
+    }
+}
+
 struct FileChangeRow: View {
     let file: ReviewFileChange
 
@@ -9,16 +62,9 @@ struct FileChangeRow: View {
             FileChangeStatusBadge(status: file.status)
 
             VStack(alignment: .leading, spacing: 8) {
-                Text(file.path)
-                    .font(.system(size: 14, weight: .medium, design: .monospaced))
-                    .foregroundStyle(Color.appPrimary)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                FileChangeIdentityView(file: file)
 
                 HStack(spacing: 12) {
-                    Text("+\(file.additions)")
-                        .foregroundStyle(.green)
-                    Text("-\(file.deletions)")
-                        .foregroundStyle(.red)
                     if file.hasReadableDiff {
                         Text("Open diff")
                             .foregroundStyle(Color.appSecondary)
@@ -137,10 +183,7 @@ struct FileDiffDetailView: View {
         SurfaceCard {
             VStack(alignment: .leading, spacing: 10) {
                 HStack(alignment: .top, spacing: 12) {
-                    Text(file.path)
-                        .font(.system(size: 14, weight: .medium, design: .monospaced))
-                        .foregroundStyle(Color.appPrimary)
-                        .frame(maxWidth: .infinity, alignment: .leading)
+                    FileChangeIdentityView(file: file, showsBalance: false, directoryLineLimit: nil)
 
                     FileChangeStatusBadge(status: file.status)
                 }
@@ -166,7 +209,7 @@ struct FileDiffDetailView: View {
     }
 
     private var fileTitle: String {
-        (file.path as NSString).lastPathComponent
+        file.fileName
     }
 
     private var availableModes: [DisplayMode] {
