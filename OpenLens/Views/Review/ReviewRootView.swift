@@ -48,6 +48,8 @@ struct ReviewRootView: View {
     @Environment(\.reviewService) private var reviewService
     @Environment(\.sessionsService) private var sessionsService
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @Environment(\.savedConnections) private var savedConnections
+    @Environment(AppRouter.self) private var router
 
     @State private var viewState: ViewState = .idle
     @State private var reviewSnapshot: SessionReviewSnapshot?
@@ -59,6 +61,7 @@ struct ReviewRootView: View {
     /// Wide layout: the file shown beside the list. Falls back to the first file when the scope changes.
     @State private var splitSelectedFileID: String?
     @State private var contentWidth: CGFloat = 0
+    @State private var didRestoreFile = false
     @State private var availableSessions: [OCSession] = []
     @State private var nextSessionsCursor: String?
     @State private var sessionsPagingState: ReviewSessionPickerList.PagingState = .idle
@@ -75,6 +78,7 @@ struct ReviewRootView: View {
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { contentWidth = $0 }
         .toolbarTitleDisplayMode(.inline)
         .task {
+            router.reviewContinuity.bind(connectionID: savedConnections.activeConnectionID)
             await refreshInboxBadgeCount()
             if ScreenshotFixtures.opensInbox {
                 isInboxPresented = true
@@ -90,7 +94,24 @@ struct ReviewRootView: View {
             if newScopeID != reviewSessionScopeID {
                 lastUpdateScopeID = newScopeID
             }
+            router.reviewContinuity.select(scopeID: newScopeID, lastUpdateScopeID: lastUpdateScopeID)
             refreshSelectedScopeState()
+        }
+        .onChange(of: selectedReviewSession) { _, session in
+            router.reviewContinuity.select(session: session)
+        }
+        .onChange(of: selectedScopeState.files.map(\.id)) { _, ids in
+            restoreFileIfNeeded(availableIDs: ids)
+        }
+        .onChange(of: selectedFile) { _, file in
+            if let file {
+                router.reviewContinuity.select(fileID: file.id, isViewing: true)
+            } else {
+                router.reviewContinuity.closeFile()
+            }
+        }
+        .onChange(of: splitSelectedFileID) { _, id in
+            router.reviewContinuity.select(fileID: id, isViewing: id != nil)
         }
         .refreshable {
             await refreshAvailableSessions()
@@ -98,7 +119,7 @@ struct ReviewRootView: View {
             await refreshInboxBadgeCount()
         }
         .sheet(item: $selectedFile) { file in
-            FileDiffDetailView(file: file)
+            diffDetail(file, isEmbedded: false)
         }
         .sheet(isPresented: $isInboxPresented, onDismiss: {
             Task {
@@ -184,6 +205,29 @@ struct ReviewRootView: View {
         files.first { $0.id == selectedID } ?? files.first
     }
 
+    private func diffDetail(_ file: ReviewFileChange, isEmbedded: Bool) -> some View {
+        let continuity = router.reviewContinuity
+        return FileDiffDetailView(
+            file: file,
+            isEmbedded: isEmbedded,
+            initialScrollOffset: continuity.offset(forFile: file.id),
+            onScrollOffsetChange: { continuity.recordOffset($0, forFile: file.id) }
+        )
+    }
+
+    /// After a layout change the view is rebuilt: bring back the file the user was reading,
+    /// in whichever presentation the new layout uses.
+    private func restoreFileIfNeeded(availableIDs: [String]) {
+        guard !didRestoreFile, !availableIDs.isEmpty else { return }
+        didRestoreFile = true
+        let continuity = router.reviewContinuity
+        guard let id = continuity.fileID, availableIDs.contains(id) else { return }
+        splitSelectedFileID = id
+        if continuity.isViewingFile, !usesSplitLayout {
+            selectedFile = selectedScopeState.files.first { $0.id == id }
+        }
+    }
+
     private var splitReview: some View {
         HStack(spacing: 0) {
             reviewForm
@@ -196,7 +240,7 @@ struct ReviewRootView: View {
                     ProgressView()
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else if let file = splitSelectedFile {
-                    FileDiffDetailView(file: file, isEmbedded: true)
+                    diffDetail(file, isEmbedded: true)
                         .id(file.id)
                 } else {
                     ContentUnavailableView(
@@ -464,7 +508,7 @@ struct ReviewRootView: View {
                 // The selection may live on a page that is not loaded yet.
                 self.selectedReviewSession = selectedReviewSession
             } else {
-                selectedReviewSession = activeSession ?? page.sessions.first
+                selectedReviewSession = restoredSession(in: page.sessions) ?? activeSession ?? page.sessions.first
             }
         } catch {
             if availableSessions.isEmpty {
@@ -526,8 +570,21 @@ struct ReviewRootView: View {
         }
     }
 
+    private func restoredSession(in sessions: [OCSession]) -> OCSession? {
+        guard let remembered = router.reviewContinuity.session else { return nil }
+        return sessions.first { $0.id == remembered.id } ?? remembered
+    }
+
     private func syncSelectedScope(using snapshot: SessionReviewSnapshot, resetScope: Bool) {
         let validScopeIDs = Set(snapshot.changeSets.map(\.id)).union([reviewSessionScopeID])
+
+        if resetScope,
+           let sessionID = selectedReviewSessionID,
+           let restored = router.reviewContinuity.restorableScope(sessionID: sessionID, validScopeIDs: validScopeIDs) {
+            lastUpdateScopeID = restored.lastUpdateScopeID
+            selectedScopeID = restored.scopeID
+            return
+        }
 
         if resetScope {
             lastUpdateScopeID = nil
