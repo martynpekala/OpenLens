@@ -8,7 +8,7 @@ Explain the user-facing reason for this change.
 
 ## Verification
 
-- [ ] `./scripts/test-ios.sh`
+- [ ] `xcodebuild test` (see CONTRIBUTING.md)
 
 ## Screenshots
 
