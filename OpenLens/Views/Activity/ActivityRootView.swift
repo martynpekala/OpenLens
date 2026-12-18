@@ -44,12 +44,48 @@ struct ActivityRootView: View {
     @State private var openFailure: String?
     /// Bumped to reload the pending requests shown above the jobs.
     @State private var inboxRefreshToken = 0
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @State private var contentWidth: CGFloat = 0
+    /// The job being inspected: pushed on a narrow screen, shown beside the list on a wide one.
+    @State private var selectedJobID: String?
+    /// Last known copy of the selected job, kept after it leaves the running list.
+    @State private var selectedJobSnapshot: OCV2Job?
+
+    private var usesSplitLayout: Bool {
+        horizontalSizeClass == .regular && contentWidth >= 700
+    }
 
     var body: some View {
-        content
+        Group {
+            if usesSplitLayout {
+                HStack(spacing: 0) {
+                    content.frame(width: 380)
+                    Divider()
+                    detailPane.frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+            } else {
+                content
+            }
+        }
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { contentWidth = $0 }
+            .navigationDestination(isPresented: Binding(
+                get: { !usesSplitLayout && selectedJobID != nil },
+                set: { if !$0 { selectedJobID = nil; selectedJobSnapshot = nil } }
+            )) {
+                detailPane
+            }
+            .onChange(of: backgroundJobs.runningJobs) { _, _ in refreshSnapshot() }
             .navigationTitle("Activity")
             .navigationBarTitleDisplayMode(.inline)
-            .task { await reload() }
+            .task {
+                await reload()
+                if ScreenshotFixtures.isEnabled,
+                   ProcessInfo.processInfo.arguments.contains("SCREENSHOT_ACTIVITY_DETAIL"),
+                   let job = ActivityJobSummary.ordered(backgroundJobs.runningJobs.jobs).first {
+                    selectedJobID = job.id
+                    selectedJobSnapshot = job
+                }
+            }
             .task {
                 // Requests answered on another device disappear on the next pass.
                 while !Task.isCancelled {
@@ -143,15 +179,44 @@ struct ActivityRootView: View {
             ForEach(jobs) { job in
                 let summary = ActivityJobSummary(job: job, owner: owners[job.sessionID])
                 Button {
-                    Task { await open(sessionID: job.sessionID) }
+                    selectedJobID = job.id
+                    selectedJobSnapshot = job
                 } label: {
                     ActivityJobRow(summary: summary)
                 }
                 .tint(.primary)
+                .listRowBackground(usesSplitLayout && selectedJobID == job.id ? Color.appTertiary : nil)
+                .accessibilityAddTraits(selectedJobID == job.id ? .isSelected : [])
             }
         } header: {
             Text("Running")
         }
+    }
+
+    @ViewBuilder
+    private var detailPane: some View {
+        if let job = selectedJobSnapshot {
+            ActivityJobDetailView(
+                job: job,
+                owner: owners[job.sessionID],
+                isStillRunning: backgroundJobs.runningJobs.jobs.contains { $0.id == job.id },
+                openSession: { Task { await open(sessionID: job.sessionID) } },
+                setsNavigationTitle: !usesSplitLayout
+            )
+        } else {
+            ContentUnavailableView(
+                "No Job Selected",
+                systemImage: "waveform.path.ecg",
+                description: Text("Pick a running job to see its details.")
+            )
+        }
+    }
+
+    /// Keeps the selected job's latest copy; once it leaves the running list the last copy stays.
+    private func refreshSnapshot() {
+        guard let id = selectedJobID,
+              let fresh = backgroundJobs.runningJobs.jobs.first(where: { $0.id == id }) else { return }
+        selectedJobSnapshot = fresh
     }
 
     private func reload() async {
@@ -220,5 +285,116 @@ private struct ActivityJobRow: View {
         .padding(.vertical, 2)
         .accessibilityElement(children: .combine)
         .accessibilityHint("Opens the session")
+    }
+}
+
+/// One job in full, with stop and a way to its session.
+struct ActivityJobDetailView: View {
+    let job: OCV2Job
+    let owner: OCSession?
+    /// False once the job has left the server's running list.
+    let isStillRunning: Bool
+    let openSession: () -> Void
+    /// Pushed on its own (narrow). In a split layout the screen keeps the Activity title.
+    var setsNavigationTitle = false
+
+    @Environment(\.backgroundJobs) private var backgroundJobs
+    @State private var isConfirmingStop = false
+
+    var body: some View {
+        let summary = ActivityJobSummary(job: job, owner: owner)
+        List {
+            Section {
+                VStack(alignment: .leading, spacing: 6) {
+                    Label(BackgroundJobRow.kindName(for: job.kind), systemImage: BackgroundJobRow.systemImage(for: job.kind))
+                        .font(.footnote)
+                        .foregroundStyle(Color.appSecondary)
+                    Text(summary.title)
+                        .font(job.kind == .shell ? .system(.body, design: .monospaced) : .headline)
+                        .textSelection(.enabled)
+                }
+                LabeledContent("Status", value: statusText)
+                LabeledContent("Started") { Text(summary.startedAt, style: .relative) }
+                if let owner = summary.ownerTitle { LabeledContent("Session", value: owner) }
+                if let project = summary.projectName { LabeledContent("Project", value: project) }
+                if let description = job.description?.nilIfBlank, job.kind == .subagent {
+                    LabeledContent("Task", value: description)
+                }
+            }
+
+            Section {
+                Button(action: openSession) {
+                    Label("Open Session", systemImage: "arrow.up.right.circle")
+                }
+                if isStillRunning && job.isRunning {
+                    stopControl
+                }
+                if let outcome = backgroundJobs.cancelOutcome(for: job.id) {
+                    Text(BackgroundJobRow.message(for: outcome))
+                        .font(.footnote)
+                        .foregroundStyle(outcomeIsFailure(outcome) ? Color.appWarning : Color.appSecondary)
+                } else if !isStillRunning {
+                    Text("This job is no longer in the running list. Open the session to see how it ended.")
+                        .font(.footnote)
+                        .foregroundStyle(Color.appSecondary)
+                }
+            }
+        }
+        .modifier(OptionalJobTitle(isEnabled: setsNavigationTitle))
+    }
+
+    private var statusText: String {
+        if !isStillRunning && job.isRunning { return "No longer running" }
+        return BackgroundJobRow.statusName(for: job.status)
+    }
+
+    @ViewBuilder
+    private var stopControl: some View {
+        if backgroundJobs.isCancelling(job.id) {
+            HStack {
+                ProgressView()
+                Text(AppText.backgroundJobsCancelling)
+                    .foregroundStyle(Color.appSecondary)
+            }
+        } else {
+            Button(role: .destructive) {
+                isConfirmingStop = true
+            } label: {
+                Label("Stop Job", systemImage: "stop.circle")
+            }
+            .confirmationDialog("Stop this job?", isPresented: $isConfirmingStop, titleVisibility: .visible) {
+                Button("Stop Job", role: .destructive) {
+                    Task { await backgroundJobs.cancel(jobID: job.id, sessionID: job.sessionID) }
+                }
+            } message: {
+                Text(Self.confirmationMessage(job: job, ownerTitle: owner?.title.nilIfBlank))
+            }
+        }
+    }
+
+    /// Names the job and its session; other jobs keep running.
+    static func confirmationMessage(job: OCV2Job, ownerTitle: String?) -> String {
+        let name = BackgroundJobRow.title(for: job)
+        guard let ownerTitle else { return "\(name). Other jobs keep running." }
+        return "\(name) in \u{201C}\(ownerTitle)\u{201D}. Other jobs keep running."
+    }
+
+    private func outcomeIsFailure(_ outcome: BackgroundJobsService.CancelOutcome) -> Bool {
+        if case .failed = outcome { return true }
+        return false
+    }
+}
+
+private struct OptionalJobTitle: ViewModifier {
+    let isEnabled: Bool
+
+    func body(content: Content) -> some View {
+        if isEnabled {
+            content
+                .navigationTitle("Job")
+                .navigationBarTitleDisplayMode(.inline)
+        } else {
+            content
+        }
     }
 }
