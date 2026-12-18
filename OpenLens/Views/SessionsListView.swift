@@ -209,7 +209,7 @@ struct SessionsListView: View {
                 .toolbar {
                     if let host = connection.serverHostDisplay {
                         ToolbarItem(placement: .principal) {
-                            ConnectedHostCapsule(host: host, isReconnecting: connection.isReconnecting)
+                            ServerSwitcherMenu(host: host, isReconnecting: connection.isReconnecting)
                         }
                         .sharedBackgroundVisibility(.hidden)
                     }
@@ -1076,9 +1076,14 @@ private struct NewSessionSheet: View {
 private struct ConnectedHostCapsule: View {
     let host: String
     let isReconnecting: Bool
+    var color: ServerColorTag?
 
     var body: some View {
         HStack(spacing: 6) {
+            if let color {
+                // A tag is never the only cue: the name is always shown beside it.
+                RoundedRectangle(cornerRadius: 2).fill(color.swiftUIColor).frame(width: 4, height: 14)
+            }
             Circle()
                 .fill(isReconnecting ? Color.appWarning : Color.appSuccess)
                 .frame(width: 7, height: 7)
@@ -1093,5 +1098,143 @@ private struct ConnectedHostCapsule: View {
         .glassEffect(.regular, in: Capsule())
         .accessibilityElement(children: .combine)
         .accessibilityLabel("\(AppText.sessions), \(host)")
+    }
+}
+
+
+/// The connected server in the header. With more than one saved server it is a menu to switch between them;
+/// either way the active server's local name and colour can be edited.
+private struct ServerSwitcherMenu: View {
+    let host: String
+    let isReconnecting: Bool
+
+    @Environment(\.savedConnections) private var savedConnections
+    @Environment(\.connection) private var connection
+    @State private var serverToSwitchTo: SavedConnection?
+    @State private var isEditing = ScreenshotFixtures.opensServerEditor
+
+    private var active: SavedConnection? { savedConnections.activeConnection }
+
+    var body: some View {
+        Menu {
+            ForEach(savedConnections.connections) { saved in
+                Button {
+                    if saved.id != active?.id { serverToSwitchTo = saved }
+                } label: {
+                    if saved.id == active?.id {
+                        Label("\(saved.displayName) · \(saved.address)", systemImage: "checkmark")
+                    } else {
+                        Text("\(saved.displayName) · \(saved.address)")
+                    }
+                }
+            }
+            if active != nil {
+                Divider()
+                Button("Rename or Colour This Server", systemImage: "pencil") { isEditing = true }
+            }
+        } label: {
+            ConnectedHostCapsule(host: host, isReconnecting: isReconnecting, color: active?.serverColor)
+        }
+        .confirmationDialog(
+            "Switch to \(serverToSwitchTo?.displayName ?? "server")?",
+            isPresented: Binding(get: { serverToSwitchTo != nil }, set: { if !$0 { serverToSwitchTo = nil } }),
+            titleVisibility: .visible,
+            presenting: serverToSwitchTo
+        ) { saved in
+            Button("Switch to \(saved.displayName)", role: .destructive) {
+                savedConnections.prepareSwitch(to: saved.id)
+                connection.disconnect()
+            }
+        } message: { saved in
+            Text("Disconnects from the current server and connects to \(saved.address). Text you have not sent stays in its conversation on this server. If the new connection fails, the connection screen says so.")
+        }
+        .sheet(isPresented: $isEditing) {
+            if let active {
+                ServerAppearanceSheet(connection: active)
+            }
+        }
+    }
+}
+
+/// Edits only the local alias and colour. The address, identity and credentials are shown read-only.
+private struct ServerAppearanceSheet: View {
+    let connection: SavedConnection
+
+    @Environment(\.savedConnections) private var savedConnections
+    @Environment(\.dismiss) private var dismiss
+    @State private var alias: String
+    @State private var color: ServerColorTag?
+
+    init(connection: SavedConnection) {
+        self.connection = connection
+        _alias = State(initialValue: connection.alias ?? "")
+        _color = State(initialValue: connection.serverColor)
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section("Name") {
+                    TextField(connection.name?.nilIfBlank ?? connection.address, text: $alias)
+                        .autocorrectionDisabled()
+                }
+                Section("Colour") {
+                    HStack(spacing: 12) {
+                        colorButton(nil)
+                        ForEach(ServerColorTag.allCases) { colorButton($0) }
+                    }
+                }
+                Section {
+                    LabeledContent("Address", value: connection.address)
+                    LabeledContent("User", value: connection.username)
+                } footer: {
+                    Text("The name and colour are kept on this device only. They do not change the address or sign-in.")
+                }
+            }
+            .navigationTitle("Server")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button(AppText.cancel) { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(AppText.done) {
+                        savedConnections.setAppearance(connectionID: connection.id, alias: alias, colorTag: color)
+                        dismiss()
+                    }
+                }
+            }
+        }
+        .presentationDetents([.medium])
+    }
+
+    private func colorButton(_ tag: ServerColorTag?) -> some View {
+        Button {
+            color = tag
+        } label: {
+            ZStack {
+                Circle().fill(tag?.swiftUIColor ?? Color.appSeparator).frame(width: 28, height: 28)
+                if tag == nil {
+                    Image(systemName: "slash.circle").font(.system(size: 14)).foregroundStyle(Color.appSecondary)
+                }
+                if color == tag {
+                    Circle().stroke(Color.appPrimary, lineWidth: 2).frame(width: 36, height: 36)
+                }
+            }
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(tag?.label ?? "No colour")
+        .accessibilityAddTraits(color == tag ? .isSelected : [])
+    }
+}
+
+extension ServerColorTag {
+    var swiftUIColor: Color {
+        switch self {
+        case .blue: .blue
+        case .green: .green
+        case .orange: .orange
+        case .red: .red
+        case .purple: .purple
+        case .teal: .teal
+        }
     }
 }

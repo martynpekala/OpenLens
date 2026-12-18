@@ -94,9 +94,19 @@ struct SavedConnection: Codable, Identifiable, Hashable {
     /// its host. Servers saved before host naming existed keep their address.
     var awaitsHostName: Bool? = nil
 
-    /// Label for this server: its name, or the address without the scheme.
+    /// A name the user chose for this connection. Local only: it never changes the address, identity or credentials.
+    var alias: String? = nil
+
+    /// A colour tag the user chose (one of `ServerColorTag`), as its raw value.
+    var colorTag: String? = nil
+
+    /// Label for this server: the user's alias, else its name, else the address without the scheme.
     var displayName: String {
-        name?.nilIfBlank ?? address
+        alias?.nilIfBlank ?? name?.nilIfBlank ?? address
+    }
+
+    var serverColor: ServerColorTag? {
+        colorTag.flatMap(ServerColorTag.init(rawValue:))
     }
 
     /// The server address without the scheme.
@@ -187,6 +197,8 @@ struct SavedConnectionPublicSnapshot: Codable, Equatable {
     var lastConnectedAt: Date?
     var name: String? = nil
     var awaitsHostName: Bool? = nil
+    var alias: String? = nil
+    var colorTag: String? = nil
 
     nonisolated init(connection: SavedConnection) {
         id = connection.id
@@ -203,6 +215,8 @@ struct SavedConnectionPublicSnapshot: Codable, Equatable {
         lastConnectedAt = connection.lastConnectedAt
         name = connection.name
         awaitsHostName = connection.awaitsHostName
+        alias = connection.alias
+        colorTag = connection.colorTag
     }
 
     nonisolated func savedConnectionWithoutPassword() -> SavedConnection {
@@ -223,6 +237,8 @@ struct SavedConnectionPublicSnapshot: Codable, Equatable {
         connection.defaultModelID = defaultModelID
         connection.name = name
         connection.awaitsHostName = awaitsHostName
+        connection.alias = alias
+        connection.colorTag = colorTag
         return connection
     }
 }
@@ -429,6 +445,24 @@ final class SavedConnectionsStore {
             existing: connection.recentProjectDirectories ?? [],
             selected: connection.selectedProjectDirectory
         )
+    }
+
+    /// Sets the local alias and colour of a connection. An empty alias goes back to the server's own name.
+    /// Nothing else about the connection changes.
+    func setAppearance(connectionID: String, alias: String?, colorTag: ServerColorTag?) {
+        guard let index = connections.firstIndex(where: { $0.id == connectionID }) else { return }
+        connections[index].alias = alias?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfBlank
+        connections[index].colorTag = colorTag?.rawValue
+        persist()
+    }
+
+    /// Makes a saved connection the one the app connects to next, without touching anything else about it.
+    func prepareSwitch(to connectionID: String) {
+        guard let index = connections.firstIndex(where: { $0.id == connectionID }) else { return }
+        connections[index].lastConnectedAt = Date()
+        let chosen = connections.remove(at: index)
+        connections.insert(chosen, at: 0)
+        persist()
     }
 
     /// Names a connection after the machine its server runs on, trimming
@@ -731,6 +765,8 @@ private extension SavedConnection {
         lastConnectedAt = snapshot.lastConnectedAt
         name = snapshot.name ?? name
         awaitsHostName = snapshot.awaitsHostName
+        alias = snapshot.alias ?? alias
+        colorTag = snapshot.colorTag ?? colorTag
     }
 }
 
@@ -738,4 +774,14 @@ extension String {
     nonisolated var nilIfBlank: String? {
         trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : self
     }
+}
+
+
+/// Colours a user can tag a server with. The name is always shown too, so the tag is never the only cue.
+enum ServerColorTag: String, CaseIterable, Identifiable, Codable, Sendable {
+    case blue, green, orange, red, purple, teal
+
+    var id: String { rawValue }
+
+    var label: String { rawValue.capitalized }
 }

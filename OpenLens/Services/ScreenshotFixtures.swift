@@ -69,6 +69,20 @@ enum ScreenshotFixtures {
         }
     }
 
+    /// Two saved servers with near-identical addresses, one of them named and coloured. Never persisted.
+    @MainActor static func savedServers() -> SavedConnectionsStore {
+        let store = SavedConnectionsStore(initialConnections: [])
+        let other = store.saveConnection(serverURL: "192.168.1.51:4096", username: "me", password: "x")
+        store.setAppearance(connectionID: other.id, alias: "Desktop", colorTag: .purple)
+        let active = store.saveConnection(serverURL: "192.168.1.50:4096", username: "me", password: "x")
+        store.setAppearance(connectionID: active.id, alias: "Laptop", colorTag: .orange)
+        return store
+    }
+
+    static var opensServerEditor: Bool {
+        isEnabled && ProcessInfo.processInfo.arguments.contains("SCREENSHOT_SERVER_EDIT")
+    }
+
     static var showsReviewChatPreview: Bool {
         isEnabled && ProcessInfo.processInfo.arguments.contains("SCREENSHOT_REVIEW_CHAT_PREVIEW")
     }
