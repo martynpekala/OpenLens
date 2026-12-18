@@ -178,11 +178,7 @@ private struct ConnectedSidebarLayout: View {
     @State private var isSidebarCollapsed = false
 
     private var showsSidebar: Bool {
-        shouldShowConnectedRootSidebar(
-            isCollapsed: isSidebarCollapsed,
-            selectedTab: router.selectedTab,
-            chatPath: router.chatPath
-        )
+        shouldShowConnectedRootSidebar(isCollapsed: isSidebarCollapsed)
     }
 
     var body: some View {
@@ -219,6 +215,20 @@ private struct ConnectedSidebarLayout: View {
                 .frame(height: 1)
                 .padding(.horizontal, 12)
 
+            sidebarPanel
+        }
+        .background {
+            Color.appSurface
+                .ignoresSafeArea()
+        }
+    }
+
+    /// The area under the main navigation. Chat keeps its project-grouped sessions;
+    /// other tabs get their own slot here (sessions stay reachable until a tab supplies its own panel).
+    @ViewBuilder
+    private var sidebarPanel: some View {
+        switch router.selectedTab {
+        case .chat, .review, .workspace, .settings:
             SessionsListView(
                 initialState: initialSessions,
                 presentationStyle: .sidebar,
@@ -227,10 +237,6 @@ private struct ConnectedSidebarLayout: View {
                 onDelete: handleDeletedSession,
                 newSessionModel: { await chatClient.newSessionModelPreference() }
             )
-        }
-        .background {
-            Color.appSurface
-                .ignoresSafeArea()
         }
     }
 
@@ -244,17 +250,15 @@ private struct ConnectedSidebarLayout: View {
                     if case .chatSession(let session) = router.chatPath.first {
                         SessionChatDestinationView(chatClient: chatClient, session: session)
                             .id(session.id)
-                            .toolbar {
-                                ToolbarItem(placement: .topBarLeading) {
-                                    sidebarToggleButton
-                                }
-                            }
+                            .toolbar { sidebarToggleToolbar }
                     } else {
                         ChatDetailPlaceholderView()
+                            .toolbar { sidebarToggleToolbar }
                     }
                 }
                 .navigationDestination(for: RouterDestination.self) { destination in
                     ConnectedDestinationView(chatClient: chatClient, destination: destination)
+                        .toolbar { sidebarToggleToolbar }
                 }
             }
         case .review:
@@ -269,6 +273,13 @@ private struct ConnectedSidebarLayout: View {
             sidebarNavigationStack(for: .settings) {
                 SettingsView()
             }
+        }
+    }
+
+    @ToolbarContentBuilder
+    private var sidebarToggleToolbar: some ToolbarContent {
+        ToolbarItem(placement: .topBarLeading) {
+            sidebarToggleButton
         }
     }
 
@@ -291,8 +302,10 @@ private struct ConnectedSidebarLayout: View {
     ) -> some View {
         NavigationStack(path: pathBinding(for: tab)) {
             root()
+                .toolbar { sidebarToggleToolbar }
                 .navigationDestination(for: RouterDestination.self) { destination in
                     ConnectedDestinationView(chatClient: chatClient, destination: destination)
+                        .toolbar { sidebarToggleToolbar }
                 }
         }
     }
@@ -321,15 +334,9 @@ private struct ConnectedSidebarLayout: View {
     }
 }
 
-/// The sidebar can be collapsed only while a chat session fills the detail pane;
-/// every other detail has no toggle, so the sidebar stays reachable there.
-func shouldShowConnectedRootSidebar(
-    isCollapsed: Bool,
-    selectedTab: AppTab,
-    chatPath: [RouterDestination]
-) -> Bool {
-    guard isCollapsed, selectedTab == .chat, case .chatSession = chatPath.first else { return true }
-    return false
+/// The sidebar can be hidden and restored from every tab and every detail screen.
+func shouldShowConnectedRootSidebar(isCollapsed: Bool) -> Bool {
+    !isCollapsed
 }
 
 /// In the sidebar layout the selected chat is the detail root, so the detail stack holds only what was pushed after it.
@@ -466,6 +473,5 @@ private struct ChatDetailPlaceholderView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Color.appBackground)
         .navigationBarTitleDisplayMode(.inline)
-        .toolbar(.hidden, for: .navigationBar)
     }
 }
