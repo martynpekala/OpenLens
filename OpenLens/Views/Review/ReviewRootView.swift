@@ -47,6 +47,7 @@ struct ReviewRootView: View {
     @Environment(\.inboxService) private var inboxService
     @Environment(\.reviewService) private var reviewService
     @Environment(\.sessionsService) private var sessionsService
+    @Environment(\.messagesService) private var messagesService
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.savedConnections) private var savedConnections
     @Environment(AppRouter.self) private var router
@@ -63,6 +64,7 @@ struct ReviewRootView: View {
     @State private var contentWidth: CGFloat = 0
     @State private var didRestoreFile = false
     @State private var askDraft: AskAboutChangesSheet.Draft?
+    @State private var isCommentsPresented = false
     @State private var availableSessions: [OCSession] = []
     @State private var nextSessionsCursor: String?
     @State private var sessionsPagingState: ReviewSessionPickerList.PagingState = .idle
@@ -109,6 +111,30 @@ struct ReviewRootView: View {
                 askDraft = AskAboutChangesSheet.Draft(session: session, text: selection.draftText + "Why was the path split?")
             }
         }
+        .onChange(of: selectedReviewSession) { _, session in
+            guard ScreenshotFixtures.isEnabled, let session,
+                  ProcessInfo.processInfo.arguments.contains("SCREENSHOT_REVIEW_COMMENTS"),
+                  router.reviewComments.comments(for: reviewCommentsKey(for: session)).isEmpty else { return }
+            let key = reviewCommentsKey(for: session)
+            let samples: [(String, String, String, String)] = [
+                ("OpenLens/Views/Review/ReviewRootView.swift", "removed, old lines 314", "- Text(file.path)", "Why was the path split into two lines?"),
+                ("OpenLens/Views/Components/FileDiffViews.swift", "added, new lines 320–322", "+ .lineLimit(1)", "Does this truncate long paths in the sidebar?"),
+                ("OpenLens/Models/SourceControlModels.swift", "added, new lines 112–116", "+ var fileName: String", "Please add a test for paths without a folder."),
+            ]
+            for (index, sample) in samples.enumerated() {
+                router.reviewComments.add(
+                    .init(
+                        id: UUID(),
+                        filePath: sample.0,
+                        location: sample.1,
+                        body: "About `\(sample.0)` (\(sample.1)):\n```diff\n\(sample.2)\n```\n\n\(sample.3)",
+                        fingerprint: index == 1 ? "old" : "screenshot"
+                    ),
+                    to: key
+                )
+            }
+            isCommentsPresented = true
+        }
         .onChange(of: selectedScopeState.files.map(\.id)) { _, ids in
             restoreFileIfNeeded(availableIDs: ids)
         }
@@ -131,11 +157,49 @@ struct ReviewRootView: View {
             diffDetail(file, isEmbedded: false)
         }
         .sheet(item: $askDraft) { draft in
-            AskAboutChangesSheet(draft: draft, currentChatSessionID: chatClient.currentSession?.id) { text in
+            AskAboutChangesSheet(
+                draft: draft,
+                currentChatSessionID: chatClient.currentSession?.id,
+                onAddComment: draft.comment.map { target in
+                    { text in
+                        router.reviewComments.add(
+                            .init(
+                                id: UUID(),
+                                filePath: target.filePath,
+                                location: target.location,
+                                body: text,
+                                fingerprint: target.fingerprint
+                            ),
+                            to: ReviewCommentsStore.Key(
+                                connectionID: savedConnections.activeConnectionID,
+                                sessionID: draft.session.id
+                            )
+                        )
+                        selectedFile = nil
+                        askDraft = nil
+                    }
+                }
+            ) { text in
                 chatClient.stageDraft(text, forSessionID: draft.session.id)
                 selectedFile = nil
                 askDraft = nil
                 router.selectChatSession(draft.session)
+            }
+        }
+        .sheet(isPresented: $isCommentsPresented) {
+            if let session = selectedReviewSession {
+                ReviewCommentsSheet(
+                    session: session,
+                    key: reviewCommentsKey(for: session),
+                    currentFingerprints: commentFingerprints,
+                    send: { sessionID, text, messageID in
+                        _ = try await messagesService.sendPromptAsync(
+                            sessionID: sessionID,
+                            text: text,
+                            messageID: messageID
+                        )
+                    }
+                )
             }
         }
         .sheet(isPresented: $isInboxPresented, onDismiss: {
@@ -149,6 +213,7 @@ struct ReviewRootView: View {
         }
         .toolbar {
             sessionPickerToolbarItem
+            commentsToolbarItem
             inboxToolbarItem
         }
         .confirmationDialog(
@@ -231,7 +296,15 @@ struct ReviewRootView: View {
             onScrollOffsetChange: { continuity.recordOffset($0, forFile: file.id) },
             onAskAboutSelection: selectedReviewSession == nil ? nil : { selection in
                 guard let session = selectedReviewSession else { return }
-                askDraft = AskAboutChangesSheet.Draft(session: session, text: selection.draftText)
+                askDraft = AskAboutChangesSheet.Draft(
+                    session: session,
+                    text: selection.draftText,
+                    comment: .init(
+                        filePath: file.path,
+                        location: selection.locationDescription,
+                        fingerprint: file.contentFingerprint
+                    )
+                )
             }
         )
     }
@@ -325,6 +398,40 @@ struct ReviewRootView: View {
             }
         }
         .sharedBackgroundVisibility(.hidden)
+    }
+
+    private var commentFingerprints: [String: String] {
+        if ScreenshotFixtures.isEnabled, ProcessInfo.processInfo.arguments.contains("SCREENSHOT_REVIEW_COMMENTS") {
+            return [
+                "OpenLens/Views/Review/ReviewRootView.swift": "screenshot",
+                "OpenLens/Views/Components/FileDiffViews.swift": "new",
+                "OpenLens/Models/SourceControlModels.swift": "screenshot",
+            ]
+        }
+        return Dictionary(
+            (reviewSnapshot?.workingTree ?? []).map { ($0.path, $0.contentFingerprint) },
+            uniquingKeysWith: { first, _ in first }
+        )
+    }
+
+    private func reviewCommentsKey(for session: OCSession) -> ReviewCommentsStore.Key {
+        ReviewCommentsStore.Key(connectionID: savedConnections.activeConnectionID, sessionID: session.id)
+    }
+
+    @ToolbarContentBuilder
+    private var commentsToolbarItem: some ToolbarContent {
+        if let session = selectedReviewSession {
+            let count = router.reviewComments.comments(for: reviewCommentsKey(for: session)).count
+            if count > 0 {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button {
+                        isCommentsPresented = true
+                    } label: {
+                        Label("Comments (\(count))", systemImage: "text.bubble")
+                    }
+                }
+            }
+        }
     }
 
     private var inboxToolbarItem: some ToolbarContent {

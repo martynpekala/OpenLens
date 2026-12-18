@@ -108,6 +108,15 @@ struct ReviewFileChange: Identifiable, Hashable, Sendable {
 
     var id: String { path }
 
+    /// Changes whenever the file's resulting content changes. Comments remember it to know when they went stale.
+    /// Only meaningful inside one app run.
+    var contentFingerprint: String {
+        var hasher = Hasher()
+        hasher.combine(afterText)
+        hasher.combine(patchHunks)
+        return String(hasher.finalize())
+    }
+
     /// Last path component, so identical names in different folders can be told apart by `directoryPath`.
     var fileName: String {
         let name = (path as NSString).lastPathComponent
