@@ -7,6 +7,10 @@ nonisolated struct V2EventAdapter {
     private static let maximumTools = 256
     /// Emitted when a session's pending inbox changed but its transcript did not.
     static let inboxChangedEventType = "session.inbox.changed"
+    /// Events after which the model and provider catalog may have changed.
+    static let catalogEventTypes: Set<String> = [
+        "model.updated", "provider.updated", "plugin.updated", "models-dev.refreshed"
+    ]
     static let viewedChangedEventType = "session.viewed.changed"
 
     private static let contentEvents: Set<String> = [
@@ -18,6 +22,10 @@ nonisolated struct V2EventAdapter {
     ]
 
     mutating func event(_ envelope: [String: Any], directory: String?) throws -> OCEvent? {
+        // Catalog changes are server-wide: reload regardless of directory.
+        if let type = envelope["type"] as? String, Self.catalogEventTypes.contains(type) {
+            return OCEvent(type: type, properties: AnyCodable([String: String]()))
+        }
         guard let type = envelope["type"] as? String,
               let data = envelope["data"] as? [String: Any] else {
             throw OpenCodeError.invalidPayload("Invalid native v2 event.")

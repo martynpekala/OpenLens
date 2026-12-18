@@ -532,7 +532,7 @@ struct ChatView: View {
             models: chatClient.availableModels,
             selectedProviderID: chatClient.selectedProviderID,
             selectedModelID: chatClient.selectedModelID,
-            isLoading: chatClient.isLoadingProviders,
+            isLoading: chatClient.isLoadingProviders || chatClient.isCatalogLoadingFromServer,
             defaultModelSelection: chatClient.defaultModelSelection,
             recentModelIDs: chatClient.recentModelIDs,
             quickModelAssignments: chatClient.quickModelAssignments,
@@ -548,7 +548,7 @@ struct ChatView: View {
             },
             onClearQuickModel: { action in handleQuickModelClear(action) }
         )
-        .presentationDetents([.medium])
+        .presentationDetents([.medium, .large])
     }
 
     private func handleModelPickerSelection(_ model: ChatClient.SelectableModel) {

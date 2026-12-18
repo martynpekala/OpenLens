@@ -793,7 +793,8 @@ actor OpenCodeClient {
                                         inputMedia: model.capabilities?.input,
                                         costTiers: model.costs,
                                         limit: model.limit,
-                                        variants: model.variants
+                                        variants: model.variants,
+                                        type: model.type
                                     )
                                 )
                             },

@@ -1018,6 +1018,14 @@ struct OCProviderModel: Codable, Identifiable, Sendable {
     let limit: OCModelLimit?
     let status: String?
     let variants: [String: OCProviderVariant]?
+    /// Catalog model type (`chat`, `speech`, ...). `nil` when the server
+    /// does not report one, which means a chat model.
+    let type: String?
+
+    /// Only chat models, and models with no reported type, can run a session.
+    /// Everything else (including types newer than this app) stays out of
+    /// the chat picker.
+    var runsChat: Bool { type == nil || type == "chat" }
 
     enum CodingKeys: String, CodingKey {
         case id, name
@@ -1032,8 +1040,9 @@ struct OCProviderModel: Codable, Identifiable, Sendable {
          reasoning: Bool? = nil, temperature: Bool? = nil, toolCall: Bool? = nil,
          cost: OCModelCost? = nil, inputMedia: [String]? = nil, costTiers: [OCModelCost]? = nil,
          limit: OCModelLimit? = nil, status: String? = nil,
-         variants: [String: OCProviderVariant]? = nil) {
+         variants: [String: OCProviderVariant]? = nil, type: String? = nil) {
         self.id = id
+        self.type = type
         self.legacyModelID = legacyModelID
         self.name = name
         self.releaseDate = releaseDate
@@ -1066,6 +1075,7 @@ struct OCProviderModel: Codable, Identifiable, Sendable {
         limit = try container.decodeIfPresent(OCModelLimit.self, forKey: .limit)
         status = try container.decodeIfPresent(String.self, forKey: .status)
         variants = try container.decodeIfPresent([String: OCProviderVariant].self, forKey: .variants)
+        type = nil
     }
 
     func encode(to encoder: Encoder) throws {
@@ -1281,9 +1291,12 @@ nonisolated struct OCV2ModelInfo: Decodable, Sendable {
     let costs: [OCModelCost]
     let limit: OCModelLimit?
     let variants: [String: OCProviderVariant]?
+    /// `chat`, `speech`, `transcription`, ... Absent on many servers, and
+    /// newer servers add values, so keep the raw string.
+    let type: String?
 
     enum CodingKeys: String, CodingKey {
-        case id, modelID, providerID, name, capabilities, cost, limit, variants
+        case id, modelID, providerID, name, capabilities, cost, limit, variants, type
     }
 
     init(from decoder: Decoder) throws {
@@ -1305,6 +1318,7 @@ nonisolated struct OCV2ModelInfo: Decodable, Sendable {
         capabilities = try container.decodeIfPresent(OCV2ModelCapabilities.self, forKey: .capabilities)
         costs = try container.decodeIfPresent([OCModelCost].self, forKey: .cost) ?? []
         limit = try container.decodeIfPresent(OCModelLimit.self, forKey: .limit)
+        type = (try? container.decodeIfPresent(String.self, forKey: .type))?.nilIfBlank
         if let variantsByID = try? container.decodeIfPresent([String: OCProviderVariant].self, forKey: .variants) {
             variants = variantsByID
         } else if let variantList = try? container.decodeIfPresent([OCV2ModelVariant].self, forKey: .variants) {
