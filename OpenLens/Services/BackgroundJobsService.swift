@@ -47,9 +47,35 @@ final class BackgroundJobsService {
 
     private(set) var runningJobs: RunningJobs = .loading
 
-    /// Sessions that own a running job anywhere on the server.
+    /// Known parent of a session (child session → parent), learned from session records.
+    private(set) var sessionParents: [String: String] = [:]
+
+    /// Sessions that own a running job anywhere on the server, plus their known ancestors:
+    /// a main session whose only work is a subagent's job still counts as working.
     var sessionIDsWithRunningJobs: Set<String> {
-        Set(runningJobs.jobs.filter(\.isRunning).map(\.sessionID))
+        var result: Set<String> = []
+        for job in runningJobs.jobs where job.isRunning {
+            result.formUnion(Self.chain(from: job.sessionID, parents: sessionParents))
+        }
+        return result
+    }
+
+    /// Remembers a parent link. A late or repeated record never removes a link already known.
+    func registerParent(sessionID: String, parentID: String?) {
+        guard let parentID = parentID?.nilIfBlank, parentID != sessionID else { return }
+        sessionParents[sessionID] = parentID
+    }
+
+    /// The session and its ancestors, nearest first. Stops at a missing parent or a loop.
+    nonisolated static func chain(from sessionID: String, parents: [String: String], limit: Int = 32) -> [String] {
+        var chain = [sessionID]
+        var seen: Set<String> = [sessionID]
+        var current = sessionID
+        while chain.count < limit, let parent = parents[current], seen.insert(parent).inserted {
+            chain.append(parent)
+            current = parent
+        }
+        return chain
     }
 
     @ObservationIgnored private let connection: ConnectionManager
@@ -119,6 +145,7 @@ final class BackgroundJobsService {
             lists = [:]
             cancelOutcomes = [:]
             runningJobs = .loading
+            sessionParents = [:]
             clientWithoutJobs = nil
         }
         return client
