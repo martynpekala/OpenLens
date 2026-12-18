@@ -596,6 +596,14 @@ struct ChatView: View {
     private var chatComposerInset: some View {
         VStack(spacing: 8) {
             if chatClient.currentSession != nil && chatClient.showsComposer {
+                if backgroundJobsCount > 0 {
+                    HStack {
+                        backgroundJobsChip
+                        Spacer(minLength: 0)
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.top, 8)
+                }
                 modelSelectionRow
             }
             inputBar
@@ -623,9 +631,6 @@ struct ChatView: View {
                     todoChip
                 }
                 HStack(alignment: .center, spacing: 6) {
-                if backgroundJobsCount > 0 {
-                    backgroundJobsChip
-                }
                 if chatClient.supportsSessionSummary, !chatClient.messages.isEmpty {
                     sessionSummaryChip
                 }
@@ -692,6 +697,8 @@ struct ChatView: View {
                 Text(AppText.backgroundJobsRunning(backgroundJobsCount))
                     .font(.system(size: 12, weight: .medium))
                     .monospacedDigit()
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
             }
             .foregroundStyle(secondaryTextColor)
             .padding(.horizontal, 10)
@@ -699,7 +706,6 @@ struct ChatView: View {
             .chatModeChipChrome(visualMode)
         }
         .buttonStyle(.plain)
-        .alignmentGuide(VerticalAlignment(ModelControlAlignment.self)) { $0[VerticalAlignment.center] }
         .accessibilityLabel(AppText.backgroundJobsRunningLabel(backgroundJobsCount))
         .accessibilityIdentifier("background-jobs")
     }
