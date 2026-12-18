@@ -47,6 +47,11 @@ final class ConnectionManager: ConnectionProviding {
     /// Timestamp of the last liveness signal: stream bytes or a heartbeat event.
     /// Used by the heartbeat watchdog to detect silently dead connections.
     private var lastHeartbeat: Date = .distantPast
+
+    /// The last time the server was heard from (a heartbeat or event), or nil when never.
+    var lastContactAt: Date? {
+        lastHeartbeat == .distantPast ? nil : lastHeartbeat
+    }
     private var heartbeatWatchdog: Timer?
 
     @ObservationIgnored private let localNetworkAccessProbe: any LocalNetworkAccessProbing
