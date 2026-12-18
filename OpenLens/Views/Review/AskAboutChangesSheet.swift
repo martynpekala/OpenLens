@@ -7,18 +7,33 @@ struct AskAboutChangesSheet: View {
         let id = UUID()
         let session: OCSession
         var text: String
+        /// Set when the text comes from selected lines, so it can become a review comment.
+        var comment: CommentTarget?
+    }
+
+    struct CommentTarget: Equatable {
+        let filePath: String
+        let location: String
+        let fingerprint: String
     }
 
     @State var draft: Draft
     let currentChatSessionID: String?
     let onConfirm: (String) -> Void
+    var onAddComment: ((String) -> Void)?
 
     @Environment(\.dismiss) private var dismiss
     @State private var isConfirmingSwitch = false
 
-    init(draft: Draft, currentChatSessionID: String?, onConfirm: @escaping (String) -> Void) {
+    init(
+        draft: Draft,
+        currentChatSessionID: String?,
+        onAddComment: ((String) -> Void)? = nil,
+        onConfirm: @escaping (String) -> Void
+    ) {
         _draft = State(initialValue: draft)
         self.currentChatSessionID = currentChatSessionID
+        self.onAddComment = onAddComment
         self.onConfirm = onConfirm
     }
 
@@ -57,6 +72,14 @@ struct AskAboutChangesSheet: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button(AppText.cancel) { dismiss() }
+                }
+                if let onAddComment {
+                    ToolbarItem(placement: .bottomBar) {
+                        Button("Add to Review Comments", systemImage: "text.bubble") {
+                            onAddComment(draft.text)
+                        }
+                        .disabled(draft.text.nilIfBlank == nil)
+                    }
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Continue in Chat") {
