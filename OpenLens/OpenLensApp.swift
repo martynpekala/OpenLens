@@ -313,6 +313,12 @@ struct OpenLensApp: App {
             initialRouter.selectedTab = .chat
             initialRouter.chatPath = [.sessionInsights(sessionID: ScreenshotFixtures.defaultSession.id)]
         }
+        if screenshotModeEnabled, ProcessInfo.processInfo.arguments.contains("SCREENSHOT_SINCE_VISIT") {
+            initialRouter.visits.markSeen(
+                sessionID: ScreenshotFixtures.defaultSession.id, lastMessageID: "fixture-user",
+                at: Date().addingTimeInterval(-3 * 3600)
+            )
+        }
         if screenshotModeEnabled, let launchTab = ScreenshotFixtures.launchTab {
             initialRouter.selectedTab = launchTab
         }

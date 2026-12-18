@@ -2341,6 +2341,14 @@ final class ChatMessage: Identifiable {
 /// independently reordered client-side; they merely let SwiftUI render each server
 /// part as its own stable chat row.
 struct ChatTimelineItem: Identifiable {
+    /// The conversation message this row belongs to, if any.
+    var messageID: String? {
+        switch content {
+        case .context: nil
+        case .message(let m), .assistantSegment(let m, _), .streamingAssistantText(let m, _), .turnFileChanges(let m): m.id
+        }
+    }
+
     enum Content {
         case context(SessionContextEntry)
         case message(ChatMessage)

@@ -67,6 +67,40 @@ struct ChatView: View {
               isOnScreen: isOnScreen)
     }
 
+    @State private var sinceVisit: SinceLastVisitReport?
+    @State private var sinceVisitSessionID: String?
+    @State private var jumpToMessageID: String?
+
+    private var visitEntries: [SinceLastVisitReport.Entry] {
+        chatClient.messages.map { message in
+            .init(
+                id: message.id, isAssistant: message.role == .assistant, isStreaming: message.isStreaming,
+                failedSteps: message.persistedToolSteps.filter(\.isError).count, createdAt: message.createdAt
+            )
+        }
+    }
+
+    /// Builds the report once per opened conversation, from the marker saved when it was last left.
+    private func prepareSinceVisit() {
+        guard let router, let sessionID = chatClient.currentSession?.id, sinceVisitSessionID != sessionID,
+              !chatClient.messages.isEmpty, !chatClient.isLoading else { return }
+        sinceVisitSessionID = sessionID
+        let report = SinceLastVisitReport.make(
+            entries: visitEntries, marker: router.visits.marker(for: sessionID),
+            waitingForYou: chatClient.pendingPermission != nil || chatClient.pendingQuestion != nil || chatClient.pendingForm != nil,
+            hasEarlierMessages: chatClient.hasEarlierMessages
+        )
+        // Nothing new after a known boundary: no repeat report. With no boundary, show the last activity.
+        if case .unknown = report.boundary { sinceVisit = report } else { sinceVisit = report.isEmpty ? nil : report }
+    }
+
+    /// Records that everything loaded has been seen, so the same changes are not reported again.
+    private func recordVisit() {
+        guard let router, let sessionID = chatClient.currentSession?.id, sinceVisitSessionID == sessionID,
+              let last = chatClient.messages.last(where: { !$0.isStreaming }) else { return }
+        router.visits.markSeen(sessionID: sessionID, lastMessageID: last.id)
+    }
+
     init(chatClient: ChatClient, initialSession: OCSession? = nil, isOpening: Bool = false) {
         self._chatClient = Bindable(wrappedValue: chatClient)
         self.initialSession = initialSession
@@ -94,8 +128,22 @@ struct ChatView: View {
     }
 
     var body: some View {
+        chatContent
+            .safeAreaInset(edge: .top, spacing: 0) {
+                if let sinceVisit {
+                    SinceLastVisitBanner(report: sinceVisit, onShow: { jumpToMessageID = sinceVisit.firstNewMessageID }, onDismiss: { self.sinceVisit = nil })
+                }
+            }
+            .modifier(VisitTrackingModifier(
+                messageCount: chatClient.messages.count, sessionID: chatClient.currentSession?.id, isLoading: chatClient.isLoading, scenePhase: scenePhase,
+                prepare: prepareSinceVisit, record: recordVisit
+            ))
+    }
+
+    private var chatBase: some View {
         VStack(spacing: 0) {
             ChatMessagesListView(
+                jumpToMessageID: $jumpToMessageID,
                 chatClient: chatClient
             )
             .environment(\.chatSkillIDs, availableSkills.map(\.id))
@@ -181,6 +229,7 @@ struct ChatView: View {
             isOnScreen = false
             chatClient.stopViewingResults()
         }
+
         // Initial load: ensure session is loaded when view appears
         .task {
             // loadSession already owns recovery while the first page is on screen.
@@ -206,6 +255,10 @@ struct ChatView: View {
             await loadCommands(force: true)
             await loadSkills(force: true)
         }
+    }
+
+    private var chatContent: some View {
+        chatBase
         // Watch completion/visibility inputs, not the viewed marker this
         // acknowledgement writes. The service merges confirmed markers into
         // its displayed snapshot; feeding them back here can hit SwiftUI's
@@ -2845,6 +2898,7 @@ private struct ChatContextStatusSheet: View {
 }
 
 private struct ChatMessagesListView: View {
+    @Binding var jumpToMessageID: String?
     @Bindable var chatClient: ChatClient
 
     @Environment(\.chatEasterEgg) private var chatEasterEgg
@@ -2925,6 +2979,14 @@ private struct ChatMessagesListView: View {
                     .accessibilityHidden(true)
                 }
                 .scrollPosition($scrollPosition)
+                .onChange(of: jumpToMessageID) { _, target in
+                    guard let target else { return }
+                    jumpToMessageID = nil
+                    if let item = timelineItems.first(where: { $0.messageID == target }) {
+                        followLatest = false
+                        proxy.scrollTo(item.id, anchor: .top)
+                    }
+                }
                 .defaultScrollAnchor(ScreenshotFixtures.scrollsToContextDetailsEnd ? .bottom : nil)
                 .onScrollGeometryChange(for: ChatScrollState.self) { geometry in
                     ChatScrollPolicy.state(
@@ -3621,4 +3683,63 @@ private enum ComposerAttachmentSource {
     case photos
     case files
     case repository
+}
+
+
+private struct SinceLastVisitBanner: View {
+    let report: SinceLastVisitReport
+    let onShow: () -> Void
+    let onDismiss: () -> Void
+
+    private var summary: String {
+        switch report.boundary {
+        case .unknown(let last):
+            if let last { return "No earlier visit recorded here. Last activity \(last.formatted(.relative(presentation: .named)))." }
+            return "No earlier visit recorded here."
+        case .seen(_, let at):
+            var parts: [String] = []
+            if report.newReplies > 0 { parts.append("\(report.newReplies) new \(report.newReplies == 1 ? "reply" : "replies")") }
+            if report.failedSteps > 0 { parts.append("\(report.failedSteps) failed \(report.failedSteps == 1 ? "step" : "steps")") }
+            if report.waitingForYou { parts.append("waiting for your decision") }
+            let text = parts.joined(separator: ", ")
+            let since = "since you last looked \(at.formatted(.relative(presentation: .named)))"
+            return "\(text) \(since)" + (report.historyIncomplete ? " (loaded history only)" : "")
+        }
+    }
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "clock.arrow.circlepath").foregroundStyle(Color.appSecondary)
+            Text(summary).font(.system(size: 13)).foregroundStyle(Color.appPrimary).frame(maxWidth: .infinity, alignment: .leading)
+            if report.firstNewMessageID != nil {
+                Button("Show", action: onShow).font(.system(size: 13, weight: .semibold))
+            }
+            Button { onDismiss() } label: { Image(systemName: "xmark") }
+                .accessibilityLabel("Dismiss")
+                .foregroundStyle(Color.appSecondary)
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 10)
+        .background(Color.appSurface)
+    }
+}
+
+
+private struct VisitTrackingModifier: ViewModifier {
+    let messageCount: Int
+    let sessionID: String?
+    let isLoading: Bool
+    let scenePhase: ScenePhase
+    let prepare: () -> Void
+    let record: () -> Void
+
+    func body(content: Content) -> some View {
+        content
+            .onAppear { prepare() }
+            .onChange(of: sessionID) { _, _ in prepare() }
+            .onChange(of: messageCount) { _, _ in prepare() }
+            .onChange(of: isLoading) { _, _ in prepare() }
+            .onChange(of: scenePhase) { _, phase in if phase != .active { record() } }
+            .onDisappear { record() }
+    }
 }
