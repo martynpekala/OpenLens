@@ -252,15 +252,10 @@ struct WorkspaceRootView: View {
                     .lineLimit(1)
                     .truncationMode(.middle)
             }
-            LabeledContent("Files", value: "\(workingTreeSummary.fileCount)")
-            LabeledContent("Added") {
-                Text("+\(workingTreeSummary.additions)")
-                    .foregroundStyle(.green)
+            LabeledContent("Changes") {
+                changesBalanceView
             }
-            LabeledContent("Removed") {
-                Text("-\(workingTreeSummary.deletions)")
-                    .foregroundStyle(.red)
-            }
+            .accessibilityElement(children: .combine)
 
             if let workingTreeStatusNotice {
                 noticeRow(.error(workingTreeStatusNotice))
@@ -269,6 +264,29 @@ struct WorkspaceRootView: View {
             Text("Source Control")
         }
         .monospacedDigit()
+    }
+
+    @ViewBuilder
+    private var changesBalanceView: some View {
+        switch WorkspaceChangesBalance.make(
+            source: snapshot.workingTreeSource,
+            files: workingTreeSummary.fileCount,
+            additions: workingTreeSummary.additions,
+            deletions: workingTreeSummary.deletions
+        ) {
+        case .unknown:
+            Text("Unknown")
+                .foregroundStyle(.secondary)
+        case .clean:
+            Text("Clean")
+                .foregroundStyle(.secondary)
+        case .changes(let files, let additions, let deletions):
+            HStack(spacing: 8) {
+                Text(files == 1 ? "1 file" : "\(files) files")
+                Text("+\(additions)").foregroundStyle(.green)
+                Text("−\(deletions)").foregroundStyle(.red)
+            }
+        }
     }
 
     private var actionsSection: some View {
@@ -1186,5 +1204,20 @@ private struct WorkspaceActivityHeatmap: View {
 
     private static func emptyCells(weekCount: Int) -> [[Int]] {
         Array(repeating: Array(repeating: 0, count: 7), count: weekCount)
+    }
+}
+
+
+/// One line of the Workspace source control summary. "Unknown" is its own state so a
+/// server that gave no status never looks like a clean repository.
+enum WorkspaceChangesBalance: Equatable {
+    case unknown
+    case clean
+    case changes(files: Int, additions: Int, deletions: Int)
+
+    static func make(source: WorkspaceWorkingTreeSource, files: Int, additions: Int, deletions: Int) -> Self {
+        if case .unavailable = source { return .unknown }
+        if files == 0 { return .clean }
+        return .changes(files: files, additions: additions, deletions: deletions)
     }
 }
