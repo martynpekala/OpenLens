@@ -47,6 +47,7 @@ struct ReviewRootView: View {
     @Environment(\.inboxService) private var inboxService
     @Environment(\.reviewService) private var reviewService
     @Environment(\.sessionsService) private var sessionsService
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
 
     @State private var viewState: ViewState = .idle
     @State private var reviewSnapshot: SessionReviewSnapshot?
@@ -55,6 +56,9 @@ struct ReviewRootView: View {
     /// The update last inspected, restored when switching back from the whole session.
     @State private var lastUpdateScopeID: String?
     @State private var selectedFile: ReviewFileChange?
+    /// Wide layout: the file shown beside the list. Falls back to the first file when the scope changes.
+    @State private var splitSelectedFileID: String?
+    @State private var contentWidth: CGFloat = 0
     @State private var availableSessions: [OCSession] = []
     @State private var nextSessionsCursor: String?
     @State private var sessionsPagingState: ReviewSessionPickerList.PagingState = .idle
@@ -68,6 +72,7 @@ struct ReviewRootView: View {
         Group {
             content
         }
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { contentWidth = $0 }
         .toolbarTitleDisplayMode(.inline)
         .task {
             await refreshInboxBadgeCount()
@@ -155,7 +160,53 @@ struct ReviewRootView: View {
                 }
             }
         default:
+            if usesSplitLayout {
+                splitReview
+            } else {
+                reviewForm
+            }
+        }
+    }
+
+    /// Wide enough for a file list beside a readable diff. When the sidebar leaves too little room, files open in a sheet.
+    private var usesSplitLayout: Bool {
+        horizontalSizeClass == .regular && contentWidth >= Self.minimumSplitWidth
+    }
+
+    static let minimumSplitWidth: CGFloat = 700
+
+    /// The file shown in the detail pane, or `nil` when the scope has no files.
+    private var splitSelectedFile: ReviewFileChange? {
+        Self.resolveSplitSelection(files: selectedScopeState.files, selectedID: splitSelectedFileID)
+    }
+
+    static func resolveSplitSelection(files: [ReviewFileChange], selectedID: String?) -> ReviewFileChange? {
+        files.first { $0.id == selectedID } ?? files.first
+    }
+
+    private var splitReview: some View {
+        HStack(spacing: 0) {
             reviewForm
+                .frame(width: 340)
+
+            Divider()
+
+            Group {
+                if isReviewReloading {
+                    ProgressView()
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else if let file = splitSelectedFile {
+                    FileDiffDetailView(file: file, isEmbedded: true)
+                        .id(file.id)
+                } else {
+                    ContentUnavailableView(
+                        "No File Selected",
+                        systemImage: "doc.text.magnifyingglass",
+                        description: Text("Pick a changed file to see its diff.")
+                    )
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
     }
 
@@ -295,12 +346,19 @@ struct ReviewRootView: View {
                     .foregroundStyle(.secondary)
             } else {
                 ForEach(selectedScopeState.files, id: \.id) { file in
+                    let isSelected = usesSplitLayout && splitSelectedFile?.id == file.id
                     Button {
-                        selectedFile = file
+                        if usesSplitLayout {
+                            splitSelectedFileID = file.id
+                        } else {
+                            selectedFile = file
+                        }
                     } label: {
                         fileRow(file)
                     }
                     .tint(.primary)
+                    .listRowBackground(isSelected ? Color.appTertiary : nil)
+                    .accessibilityAddTraits(isSelected ? .isSelected : [])
                 }
             }
         } header: {

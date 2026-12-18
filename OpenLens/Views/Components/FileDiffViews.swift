@@ -131,21 +131,43 @@ struct FileDiffDetailView: View {
     }
 
     let file: ReviewFileChange
+    /// Embedded in a split layout: no navigation stack or Done button of its own.
+    var isEmbedded = false
 
     @Environment(\.dismiss) private var dismiss
     @State private var displayMode: DisplayMode
 
-    init(file: ReviewFileChange) {
+    init(file: ReviewFileChange, isEmbedded: Bool = false) {
         self.file = file
+        self.isEmbedded = isEmbedded
         _displayMode = State(initialValue: Self.preferredDisplayMode(for: file))
     }
 
     var body: some View {
-        NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
-                    headerCard
+        if isEmbedded {
+            detailScroll
+        } else {
+            NavigationStack {
+                detailScroll
+                    .navigationTitle(fileTitle)
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar {
+                        ToolbarItem(placement: .topBarTrailing) {
+                            Button("Done") {
+                                dismiss()
+                            }
+                        }
+                    }
+            }
+        }
+    }
 
+    private var detailScroll: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                headerCard
+
+                if file.hasReadableDiff {
                     if hasModePicker {
                         Picker("View", selection: $displayMode) {
                             ForEach(availableModes) { mode in
@@ -156,25 +178,22 @@ struct FileDiffDetailView: View {
                     }
 
                     content
-                }
-                .padding(.horizontal, 20)
-                .padding(.vertical, 20)
-            }
-            .background(Color.appBackground)
-            .navigationTitle(fileTitle)
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button("Done") {
-                        dismiss()
-                    }
+                } else {
+                    ContentUnavailableView(
+                        "Preview Unavailable",
+                        systemImage: "doc.questionmark",
+                        description: Text("This file has no readable text diff. It may be binary or too large to show.")
+                    )
                 }
             }
-            .onChange(of: file) { oldFile, newFile in
-                let modes = Self.availableModes(for: newFile)
-                if !modes.contains(displayMode) || (!oldFile.hasReadableDiff && newFile.hasReadableDiff) {
-                    displayMode = Self.preferredDisplayMode(for: newFile)
-                }
+            .padding(.horizontal, 20)
+            .padding(.vertical, 20)
+        }
+        .background(Color.appBackground)
+        .onChange(of: file) { oldFile, newFile in
+            let modes = Self.availableModes(for: newFile)
+            if !modes.contains(displayMode) || (!oldFile.hasReadableDiff && newFile.hasReadableDiff) {
+                displayMode = Self.preferredDisplayMode(for: newFile)
             }
         }
     }
