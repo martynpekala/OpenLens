@@ -108,6 +108,18 @@ struct ReviewFileChange: Identifiable, Hashable, Sendable {
 
     var id: String { path }
 
+    /// Last path component, so identical names in different folders can be told apart by `directoryPath`.
+    var fileName: String {
+        let name = (path as NSString).lastPathComponent
+        return name.isEmpty ? path : name
+    }
+
+    /// Containing directory, or `nil` for a file at the repository root.
+    var directoryPath: String? {
+        let directory = (path as NSString).deletingLastPathComponent
+        return directory.isEmpty ? nil : directory
+    }
+
     init(
         path: String,
         status: String,
