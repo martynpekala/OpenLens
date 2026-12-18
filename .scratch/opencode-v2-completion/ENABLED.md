@@ -320,3 +320,15 @@ Commits: `85972ec` on `chat-text-size`.
 - Not done: global MCP forms keep the full form so their workspace notice stays visible. The server's error is shown below the form, not mapped to a specific field. A choice question next to other fields keeps Submit.
 
 Verification: Swift Testing in `OneTapFormAnswerTests` (one-tap rules, custom answers, validation error, answered elsewhere, error classification, changed schemas) through `InteractiveFormSafety` and `ChatClient.respondToForm` with a stubbed HTTP transport, plus the full suite via `./scripts/test-ios.sh` (767 tests). Screenshots of a choice question and a custom answer are from screenshot mode (`SCREENSHOT_FORM_SHEET SCREENSHOT_CONDITIONAL_FORM=choice`), not a live server; they are in `.scratch/opencode-v2-4-server-features/screenshots/`.
+
+## v2.4-features/13: Show real context occupancy (ring and limit only)
+
+Commits: see the PR for branch `context-ring-server-limit`.
+
+- The chat's context ring and the Active Context sheet read the server's own measurement (`GET /api/experimental/session/{id}/context/usage`): `window.measured` against `window.limit`, not the model catalog's context size. OpenCode 2.6 caps Claude models above 432k and compacts near 367k, so the catalog size was wrong.
+- The ring shows a tick where the server compacts automatically; the sheet says the figure is measured against the server's limit and how many tokens remain before compaction.
+- Older servers (such as 2.4.6) or a missing/failed endpoint fall back to the previous labelled estimate (last response over the catalog size). The unsupported answer is remembered per connection.
+- Reloads when a step ends, the model changes, the sheet opens, and after undo. Not polled while streaming. A response older than the one shown (`throughSeq`) is ignored.
+- Not done: the "What's using the context" bucket breakdown, cache hit/miss text, compaction count, and the Live Activity percentage. The ticket stays open for those. The "Occupancy unknown" note in completion ticket 16 now has a measured value on servers that support it.
+
+Verification: Swift Testing in `ContextWindowServiceTests` (limit and trigger, missing `measured`, stale `throughSeq`, reload after compaction, revert, unsupported server) plus the full suite via `./scripts/test-ios.sh`. No screenshots or live-server run.

@@ -354,6 +354,11 @@ final class ChatClient: SSEEventHandlerDelegate {
         let usagePercent: Int?
         let modelLabel: String?
         let isApproximate: Bool
+        /// Token count where the server compacts on its own, when it reports one.
+        var compactionTriggerTokens: Int? = nil
+        /// True when used and limit come from the server's own measurement,
+        /// not the model catalog's context size.
+        var isServerMeasured: Bool = false
     }
 
     /// A flat list of selectable models from connected providers.
@@ -1030,7 +1035,38 @@ final class ChatClient: SSEEventHandlerDelegate {
 
     static let activeContextChangedMessage = "Context changed while it was loading. Try again."
 
+    @ObservationIgnored let contextWindowService = ContextWindowService()
+
+    /// Reloads the server's measurement for the open session. Safe to call
+    /// often; older servers answer once and are not asked again.
+    func refreshContextWindow() async {
+        guard usesV2SessionAPI, let sessionID = currentSession?.id else { return }
+        await contextWindowService.refresh(
+            sessionID: sessionID, client: connection?.client,
+            isCurrent: { [weak self] in self?.currentSession?.id == sessionID }
+        )
+    }
+
+    /// Forgets the measurement after history is rewritten (revert).
+    func invalidateContextWindow() {
+        contextWindowService.invalidate()
+    }
+
     var contextUsageSummary: ContextUsageSummary? {
+        if let window = contextWindowService.window(for: currentSession?.id),
+           let measured = window.measured, measured > 0,
+           let limit = window.limit, limit > 0 {
+            let source = showsActiveContext ? latestV2AssistantMessageWithUsage() : latestAssistantMessageWithUsage()
+            return ContextUsageSummary(
+                usedTokens: measured,
+                limitTokens: limit,
+                usagePercent: contextUsagePercent(usedTokens: measured, limitTokens: limit),
+                modelLabel: source?.modelDisplayName,
+                isApproximate: false,
+                compactionTriggerTokens: window.compactionTrigger,
+                isServerMeasured: true
+            )
+        }
         // Like the V2 TUI, use the latest request after compaction, never session totals.
         let source = showsActiveContext ? latestV2AssistantMessageWithUsage() : latestAssistantMessageWithUsage()
         guard let sourceMessage = source,
@@ -2091,7 +2127,9 @@ final class ChatClient: SSEEventHandlerDelegate {
 
         isUndoingMessage = true
         defer { isUndoingMessage = false }
+        invalidateContextWindow()
 
+        defer { Task { await refreshContextWindow() } }
         do {
             let revertedSession = try await messagesService.revertMessage(
                 sessionID: session.id,

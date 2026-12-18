@@ -47,11 +47,11 @@ struct SessionActiveContextView: View {
     private var contextUsage: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .firstTextBaseline) {
-                Text("Estimated usage")
+                Text(chatClient.contextUsageSummary?.isServerMeasured == true ? "Context usage" : "Estimated usage")
                     .font(isRetro ? RetroChatStyle.bodyFont : .subheadline)
                     .foregroundStyle(secondaryInk)
                 Spacer(minLength: 12)
-                Text(usagePercent.map { "≈\($0)%" } ?? "—")
+                Text(usagePercent.map { (chatClient.contextUsageSummary?.isServerMeasured == true ? "" : "≈") + "\($0)%" } ?? "—")
                     .font(isRetro ? RetroChatStyle.headerFont : .title2.weight(.semibold))
                     .monospacedDigit()
                     .foregroundStyle(ink)
@@ -65,14 +65,27 @@ struct SessionActiveContextView: View {
                 .font(isRetro ? RetroChatStyle.smallFont : .subheadline)
                 .monospacedDigit()
                 .foregroundStyle(ink)
-            Text(chatClient.contextUsageSummary == nil
-                 ? "An estimate appears after the next response with token usage."
-                 : "Based on the last response. Current usage may differ.")
+            Text(footnote)
                 .font(isRetro ? RetroChatStyle.smallFont : .footnote)
                 .foregroundStyle(secondaryInk)
         }
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier("active-context-usage-summary")
+    }
+
+    private var footnote: String {
+        guard let usage = chatClient.contextUsageSummary else {
+            return "An estimate appears after the next response with token usage."
+        }
+        guard usage.isServerMeasured else {
+            return "Based on the last response and the model's listed context size. Current usage may differ."
+        }
+        var text = "Measured by the server against its own limit of \(usage.limitTokens?.formatted() ?? "?") tokens, which can be lower than the model's listed context size."
+        if let trigger = usage.compactionTriggerTokens {
+            let left = max(trigger - usage.usedTokens, 0)
+            text += " It compacts automatically at \(trigger.formatted()) tokens, \(left.formatted()) from now."
+        }
+        return text
     }
 
     private var tokensText: String {

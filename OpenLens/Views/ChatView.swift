@@ -251,6 +251,9 @@ struct ChatView: View {
                   let sessionID = chatClient.currentSession?.id else { return }
             await backgroundJobs.refresh(sessionID: sessionID)
         }
+        .task(id: contextWindowRefreshKey) {
+            await chatClient.refreshContextWindow()
+        }
         .sheet(isPresented: $showContextStatus) {
             if chatClient.showsActiveContext || ScreenshotFixtures.showsActiveContextButton {
                 SessionActiveContextView(chatClient: chatClient)
@@ -660,6 +663,13 @@ struct ChatView: View {
         .padding(.horizontal, 16)
         .padding(.top, 8)
         .padding(.bottom, 2)
+    }
+
+    /// Changes when a step ends, the model changes or the sheet opens; not
+    /// while text streams.
+    private var contextWindowRefreshKey: String {
+        let tokens = chatClient.messages.last(where: { $0.role == .assistant })?.tokens?.totalIncludingCache ?? 0
+        return "\(chatClient.currentSession?.id ?? "")|\(chatClient.currentSession?.model.map { "\($0)" } ?? "")|\(tokens)|\(chatClient.isLoading)|\(showContextStatus)|\(chatClient.messages.count)"
     }
 
     private var backgroundJobsCount: Int {
@@ -2555,6 +2565,15 @@ private struct ChatContextUsageRing: View {
                 .stroke(tintColor, style: StrokeStyle(lineWidth: 4, lineCap: chatEasterEgg.visualMode.isRetro ? .butt : .round))
                 .rotationEffect(.degrees(-90))
 
+            if let trigger = summary.compactionTriggerTokens, let limit = summary.limitTokens, limit > 0, trigger > 0, trigger < limit {
+                Capsule()
+                    .fill(Color.appPrimary.opacity(0.8))
+                    .frame(width: 1.5, height: 5)
+                    .offset(y: -10)
+                    .rotationEffect(.degrees(360 * Double(trigger) / Double(limit)))
+                    .accessibilityHidden(true)
+            }
+
             Text(summary.usagePercent == nil ? "?" : "%")
                 .font(chatEasterEgg.visualMode.isRetro ? RetroChatStyle.smallFont : .system(size: 10, weight: .bold, design: .rounded))
                 .foregroundStyle(chatEasterEgg.visualMode.isRetro ? RetroChatStyle.ink : Color.appPrimary)
@@ -2572,6 +2591,11 @@ private struct ChatContextUsageRing: View {
     }
 
     private var accessibilityLabel: String {
+        if summary.isServerMeasured, let percent = summary.usagePercent, let limit = summary.limitTokens {
+            var label = AppText.contextUsageLabel(percent, usedTokens: summary.usedTokens, limitTokens: limit)
+            if let trigger = summary.compactionTriggerTokens { label += ", compacts automatically at \(trigger) tokens" }
+            return label
+        }
         if summary.isApproximate {
             if let percent = summary.usagePercent {
                 return "Approximate context usage, \(percent) percent, based on the last request"
