@@ -310,3 +310,87 @@ nonisolated final class JobsEventStream: OpenCodeEventStream, @unchecked Sendabl
     func resume() {}
     func cancel() {}
 }
+
+@MainActor
+struct ServerRunningJobsTests {
+    private func makeService(_ transport: JobsTransport) async throws -> BackgroundJobsService {
+        let api = OpenCodeClient(baseURL: URL(string: "https://example.com")!, transport: transport)
+        let connection = ConnectionManager(testClient: api, capabilities: try await api.probeCapabilities())
+        return BackgroundJobsService(connection: connection)
+    }
+
+    @Test func keepsJobDetailsFromAnyProject() async throws {
+        let transport = JobsTransport()
+        await transport.setJobs([
+            JobFixture.shell(id: "job_1", status: "running", sessionID: "ses_a"),
+            JobFixture.subagent(id: "job_2", status: "running", sessionID: "ses_b"),
+        ])
+        let jobs = try await makeService(transport)
+        await jobs.refreshRunningSessions()
+
+        guard case .loaded(let running) = jobs.runningJobs else { Issue.record("not loaded"); return }
+        #expect(running.map(\.id) == ["job_1", "job_2"])
+        #expect(running.first?.command == "npm test")
+    }
+
+    @Test func refreshReplacesTheList() async throws {
+        let transport = JobsTransport()
+        await transport.setJobs([JobFixture.shell(id: "job_1", status: "running"), JobFixture.shell(id: "job_2", status: "running")])
+        let jobs = try await makeService(transport)
+        await jobs.refreshRunningSessions()
+        await transport.setJobs([JobFixture.shell(id: "job_2", status: "running")])
+        await jobs.refreshRunningSessions()
+
+        #expect(jobs.runningJobs.jobs.map(\.id) == ["job_2"])
+    }
+
+    @Test func emptyResultIsDistinctFromUnsupported() async throws {
+        let transport = JobsTransport()
+        let jobs = try await makeService(transport)
+        await jobs.refreshRunningSessions()
+        #expect(jobs.runningJobs == .loaded([]))
+
+        let unsupported = JobsTransport()
+        await unsupported.setListStatus(404)
+        let other = try await makeService(unsupported)
+        await other.refreshRunningSessions()
+        #expect(other.runningJobs == .unsupported)
+    }
+
+    @Test func failureKeepsTheLastReadAndSaysSo() async throws {
+        let transport = JobsTransport()
+        await transport.setJobs([JobFixture.shell(id: "job_1", status: "running")])
+        let jobs = try await makeService(transport)
+        await jobs.refreshRunningSessions()
+        await transport.setListStatus(503)
+        await jobs.refreshRunningSessions()
+
+        guard case .failed(_, let lastKnown) = jobs.runningJobs else { Issue.record("not failed"); return }
+        #expect(lastKnown?.map(\.id) == ["job_1"])
+        #expect(jobs.sessionIDsWithRunningJobs == ["ses_parent"])
+    }
+
+    @Test func failureWithoutAPriorReadHasNoJobs() async throws {
+        let transport = JobsTransport()
+        await transport.setListStatus(503)
+        let jobs = try await makeService(transport)
+        await jobs.refreshRunningSessions()
+
+        guard case .failed(_, let lastKnown) = jobs.runningJobs else { Issue.record("not failed"); return }
+        #expect(lastKnown == nil)
+    }
+
+    @Test func summaryNamesOwnerAndProject() {
+        let job = try! JSONDecoder().decode(OCV2Job.self, from: Data(JobFixture.shell(id: "j", status: "running").utf8))
+        let owner = OCSession(
+            id: "ses_parent", projectID: "prj", directory: "/Users/me/Developer/OpenLens", parentID: nil,
+            title: "Ship it", version: nil, time: .init(created: 0, updated: 0), share: nil, revert: nil,
+            agent: nil, model: nil, outcome: nil
+        )
+        let summary = ActivityJobSummary(job: job, owner: owner)
+        #expect(summary.ownerTitle == "Ship it")
+        #expect(summary.projectName == "OpenLens")
+        #expect(summary.title == "npm test")
+        #expect(ActivityJobSummary(job: job, owner: nil).ownerTitle == nil)
+    }
+}

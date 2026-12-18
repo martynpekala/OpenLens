@@ -32,6 +32,11 @@ struct ConnectedRootView: View {
                     } label: {
                         tabLabel(for: .chat, selectedTab: router.selectedTab)
                     }
+                    Tab(value: AppTab.activity) {
+                        tabNavigationView(for: .activity)
+                    } label: {
+                        tabLabel(for: .activity, selectedTab: router.selectedTab)
+                    }
                     Tab(value: AppTab.review) {
                         tabNavigationView(for: .review)
                     } label: {
@@ -151,6 +156,8 @@ struct ConnectedRootView: View {
                 onDelete: handleDeletedSession,
                 newSessionModel: { await chatClient.newSessionModelPreference() }
             )
+        case .activity:
+            ActivityRootView(chatClient: chatClient, openSession: selectChatSession)
         case .review:
             ReviewRootView(chatClient: chatClient)
         case .workspace:
@@ -228,7 +235,7 @@ private struct ConnectedSidebarLayout: View {
     @ViewBuilder
     private var sidebarPanel: some View {
         switch router.selectedTab {
-        case .chat, .review, .workspace, .settings:
+        case .chat, .activity, .review, .workspace, .settings:
             SessionsListView(
                 initialState: initialSessions,
                 presentationStyle: .sidebar,
@@ -260,6 +267,10 @@ private struct ConnectedSidebarLayout: View {
                     ConnectedDestinationView(chatClient: chatClient, destination: destination)
                         .toolbar { sidebarToggleToolbar }
                 }
+            }
+        case .activity:
+            sidebarNavigationStack(for: .activity) {
+                ActivityRootView(chatClient: chatClient, openSession: selectChatSession)
             }
         case .review:
             sidebarNavigationStack(for: .review) {

@@ -334,6 +334,9 @@ struct OpenLensApp: App {
         if ScreenshotFixtures.showsBackgroundJobs {
             backgroundJobs.showScreenshotJobs(ScreenshotFixtures.backgroundJobs, sessionID: ScreenshotFixtures.defaultSessionID)
         }
+        if ScreenshotFixtures.isEnabled, ScreenshotFixtures.launchTab == .activity {
+            backgroundJobs.showScreenshotJobs(ScreenshotFixtures.activityJobs, sessionID: ScreenshotFixtures.defaultSessionID)
+        }
         #endif
         let providers = ProvidersService(connection: connection)
         let questions = QuestionService(connection: connection)

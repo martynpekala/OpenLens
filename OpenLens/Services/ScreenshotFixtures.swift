@@ -22,6 +22,19 @@ enum ScreenshotFixtures {
         return (try? JSONDecoder().decode([OCV2Job].self, from: Data(json.utf8))) ?? []
     }
 
+    /// Running jobs across several sessions, for the Activity tab.
+    static var activityJobs: [OCV2Job] {
+        let now = Date().timeIntervalSince1970 * 1000
+        let json = """
+        [
+          {"kind":"shell","id":"job_tests","sessionID":"session-screenshot-1","status":"running","title":"Run tests","time":{"started":\(now - 95_000)},"shellID":"sh_1","command":"xcodebuild test -scheme OpenLens"},
+          {"kind":"subagent","id":"job_explore","sessionID":"session-screenshot-2","status":"running","title":"Explore","time":{"started":\(now - 14 * 60_000)},"childSessionID":"session-screenshot-3","agent":"explore","description":"Map the release scripts"},
+          {"kind":"image","id":"job_icon","sessionID":"session-screenshot-3","status":"running","title":"App icon draft","time":{"started":\(now - 40_000)}}
+        ]
+        """
+        return (try? JSONDecoder().decode([OCV2Job].self, from: Data(json.utf8))) ?? []
+    }
+
     static var showsContextUsage: Bool {
         isEnabled && ProcessInfo.processInfo.arguments.contains("SCREENSHOT_CONTEXT_USAGE")
     }

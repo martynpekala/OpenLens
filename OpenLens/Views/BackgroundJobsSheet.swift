@@ -74,7 +74,7 @@ struct BackgroundJobsSheet: View {
     }
 }
 
-private struct BackgroundJobRow: View {
+struct BackgroundJobRow: View {
     let job: OCV2Job
     let isCancelling: Bool
     let outcome: BackgroundJobsService.CancelOutcome?
