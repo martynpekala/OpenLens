@@ -17,8 +17,14 @@ struct InboxRootView: View {
     }
 
     @Bindable var chatClient: ChatClient
+    /// Rendered inside another screen (Activity): only the sections that have items, no scroll view or title of its own.
+    var embedded = false
+    /// Changing this reloads the inbox. Lets a host screen drive refreshes.
+    var refreshToken = 0
 
     @Environment(\.inboxService) private var inboxService
+    @Environment(\.sessionsService) private var sessionsService
+    @State private var owners: [String: OCSession] = [:]
 
     @State private var viewState: ViewState = .idle
     @State private var snapshot = InboxSnapshot(permissions: [], questions: [], forms: [])
@@ -30,7 +36,9 @@ struct InboxRootView: View {
 
     var body: some View {
         Group {
-            if isInitialLoading {
+            if embedded {
+                embeddedContent
+            } else if isInitialLoading {
                 ProgressView()
                     .tint(Color.appSecondary)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -39,13 +47,15 @@ struct InboxRootView: View {
                 content
             }
         }
-        .navigationTitle("Inbox")
-        .navigationBarTitleDisplayMode(.inline)
-        .task {
-            await loadInbox()
-            if ScreenshotFixtures.opensGlobalFormSheet {
+        .modifier(InboxNavigationTitle(isEnabled: !embedded))
+        .task(id: refreshToken) {
+            await loadInbox(force: refreshToken > 0)
+            if ScreenshotFixtures.opensGlobalFormSheet, !embedded {
                 activeForm = snapshot.globalForms.first
             }
+        }
+        .task(id: ownerSessionIDs) {
+            await loadOwners()
         }
         .refreshable {
             await loadInbox(force: true)
@@ -84,6 +94,87 @@ struct InboxRootView: View {
             .environment(\.chatTextScale, ChatTextScale.clamped(chatTextScale))
             .interactiveDismissDisabled(isResolvingForm)
         }
+    }
+
+    /// Requests that need a reply, grouped by kind. Empty sections are left out.
+    private var embeddedContent: some View {
+        // Always a real view, so the load tasks run even when nothing is pending.
+        VStack(alignment: .leading, spacing: 0) {
+            Color.clear.frame(height: 0.5)
+            if snapshot.pendingRequestCount > 0 || errorMessage != nil || snapshot.warning != nil {
+              VStack(alignment: .leading, spacing: 20) {
+                if let errorMessage { errorCard(errorMessage) }
+                if let warning = snapshot.warning { errorCard(warning) }
+                if !snapshot.globalForms.isEmpty {
+                    VStack(alignment: .leading, spacing: 12) {
+                        sectionHeader(title: "Global MCP forms", count: snapshot.globalForms.count)
+                        formsCard(snapshot.globalForms)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                if !snapshot.permissions.isEmpty {
+                    VStack(alignment: .leading, spacing: 12) {
+                        sectionHeader(title: "Permissions", count: snapshot.permissions.count)
+                        permissionsCard
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                if !snapshot.questions.isEmpty {
+                    VStack(alignment: .leading, spacing: 12) {
+                        sectionHeader(title: "Questions", count: snapshot.questions.count)
+                        questionsCard
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                if !snapshot.sessionForms.isEmpty {
+                    VStack(alignment: .leading, spacing: 12) {
+                        sectionHeader(title: "Forms", count: snapshot.sessionForms.count)
+                        formsCard(snapshot.sessionForms)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+              }
+              .padding(.horizontal, InboxLayout.screenInset)
+              .padding(.vertical, 12)
+            }
+        }
+    }
+
+    private var ownerSessionIDs: [String] {
+        let ids = snapshot.permissions.compactMap(\.sessionID)
+            + snapshot.questions.map(\.sessionID)
+            + snapshot.sessionForms.map(\.sessionID)
+        return Array(Set(ids)).sorted()
+    }
+
+    /// Reads the owning session records only, never their conversations.
+    private func loadOwners() async {
+        for id in ownerSessionIDs where owners[id] == nil {
+            if let session = try? await sessionsService.getSession(id: id) {
+                owners[id] = session
+            }
+        }
+    }
+
+    /// "Project · Session title" for the session a request belongs to.
+    private func ownerLine(for sessionID: String?) -> some View {
+        Group {
+            if let sessionID, let line = Self.ownerLine(for: owners[sessionID]) {
+                Text(line)
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(Color.appSecondary)
+                    .lineLimit(2)
+            }
+        }
+    }
+
+    static func ownerLine(for session: OCSession?) -> String? {
+        guard let session else { return nil }
+        let parts = [ActivityJobSummary.projectName(for: session), session.title.nilIfBlank].compactMap { $0 }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
 
     @ViewBuilder
@@ -178,6 +269,8 @@ struct InboxRootView: View {
                                             .foregroundStyle(Color.appSecondary)
                                     }
 
+                                    ownerLine(for: permission.sessionID)
+
                                     if let tool = permission.toolDisplayName?.nilIfBlank {
                                         metadataChip(text: tool, monospaced: true)
                                     }
@@ -202,6 +295,7 @@ struct InboxRootView: View {
                                 }
                             }
                         }
+                        .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.horizontal, InboxLayout.rowPaddingHorizontal)
                         .padding(.vertical, InboxLayout.rowPaddingVertical)
 
@@ -235,6 +329,8 @@ struct InboxRootView: View {
                                         .foregroundStyle(Color.appSecondary)
                                         .lineLimit(3)
 
+                                    ownerLine(for: question.sessionID)
+
                                     metadataChip(
                                         text: "\(question.questions.count) prompt\(question.questions.count == 1 ? "" : "s")",
                                         monospaced: false
@@ -253,6 +349,7 @@ struct InboxRootView: View {
                                 }
                             }
                         }
+                        .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.horizontal, InboxLayout.rowPaddingHorizontal)
                         .padding(.vertical, InboxLayout.rowPaddingVertical)
 
@@ -288,6 +385,10 @@ struct InboxRootView: View {
                                         .foregroundStyle(Color.appSecondary)
                                         .lineLimit(3)
 
+                                    if !form.isGlobal {
+                                        ownerLine(for: form.sessionID)
+                                    }
+
                                     if form.isGlobal {
                                         Text("Workspace interaction · no chat owner")
                                             .font(.system(size: 12))
@@ -313,6 +414,7 @@ struct InboxRootView: View {
                                 }
                             }
                         }
+                        .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.horizontal, InboxLayout.rowPaddingHorizontal)
                         .padding(.vertical, InboxLayout.rowPaddingVertical)
 
@@ -503,6 +605,20 @@ struct InboxRootView: View {
             await loadInbox(force: true)
         } catch {
             viewState = .error(error.localizedDescription)
+        }
+    }
+}
+
+private struct InboxNavigationTitle: ViewModifier {
+    let isEnabled: Bool
+
+    func body(content: Content) -> some View {
+        if isEnabled {
+            content
+                .navigationTitle("Inbox")
+                .navigationBarTitleDisplayMode(.inline)
+        } else {
+            content
         }
     }
 }

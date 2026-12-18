@@ -42,12 +42,21 @@ struct ActivityRootView: View {
     @Environment(\.sessionsService) private var sessionsService
     @State private var owners: [String: OCSession] = [:]
     @State private var openFailure: String?
+    /// Bumped to reload the pending requests shown above the jobs.
+    @State private var inboxRefreshToken = 0
 
     var body: some View {
         content
             .navigationTitle("Activity")
             .navigationBarTitleDisplayMode(.inline)
             .task { await reload() }
+            .task {
+                // Requests answered on another device disappear on the next pass.
+                while !Task.isCancelled {
+                    try? await Task.sleep(for: .seconds(20))
+                    inboxRefreshToken += 1
+                }
+            }
             .task(id: backgroundJobs.runningJobs) { await loadOwners() }
             .refreshable { await reload() }
             .alert("Couldn't open the session", isPresented: Binding(
@@ -59,67 +68,94 @@ struct ActivityRootView: View {
             }
     }
 
-    @ViewBuilder
     private var content: some View {
+        List {
+            Section {
+                InboxRootView(chatClient: chatClient, embedded: true, refreshToken: inboxRefreshToken)
+                    .listRowInsets(EdgeInsets())
+                    .listRowBackground(Color.clear)
+                    .listRowSeparator(.hidden)
+            }
+            jobsSections
+        }
+        .environment(\.defaultMinListRowHeight, 0)
+    }
+
+    @ViewBuilder
+    private var jobsSections: some View {
         switch backgroundJobs.runningJobs {
         case .loading:
-            ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
+            placeholder { ProgressView() }
         case .unsupported:
-            ContentUnavailableView(
-                "Activity Isn't Available",
-                systemImage: "gearshape.2",
-                description: Text("This server doesn't report background jobs. Connect to an OpenCode server that supports them.")
-            )
+            placeholder {
+                ContentUnavailableView(
+                    "Jobs Aren't Available",
+                    systemImage: "gearshape.2",
+                    description: Text("This server doesn't report background jobs. Connect to an OpenCode server that supports them.")
+                )
+            }
         case .failed(let message, let lastKnown) where lastKnown == nil:
-            ContentUnavailableView {
-                Label("Couldn't Load Activity", systemImage: "exclamationmark.triangle")
-            } description: {
-                Text(message)
-            } actions: {
-                Button(AppText.tryAgain) { Task { await reload() } }
+            placeholder {
+                ContentUnavailableView {
+                    Label("Couldn't Load Jobs", systemImage: "exclamationmark.triangle")
+                } description: {
+                    Text(message)
+                } actions: {
+                    Button(AppText.tryAgain) { Task { await reload() } }
+                }
             }
         case .loaded(let jobs) where jobs.isEmpty:
-            ContentUnavailableView(
-                "Nothing Running",
-                systemImage: "checkmark.circle",
-                description: Text("No background jobs are running on this server.")
-            )
+            placeholder {
+                ContentUnavailableView(
+                    "Nothing Running",
+                    systemImage: "checkmark.circle",
+                    description: Text("No background jobs are running on this server.")
+                )
+            }
         case .loaded, .failed:
             jobList
         }
     }
 
+    private func placeholder<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
+        Section {
+            content()
+                .frame(maxWidth: .infinity)
+                .listRowBackground(Color.clear)
+        }
+    }
+
+    @ViewBuilder
     private var jobList: some View {
         let jobs = ActivityJobSummary.ordered(backgroundJobs.runningJobs.jobs)
-        return List {
-            if case .failed(let message, _) = backgroundJobs.runningJobs {
-                Section {
-                    Label {
-                        Text("Couldn't refresh. Showing the last result. \(message)")
-                    } icon: {
-                        Image(systemName: "exclamationmark.triangle")
-                    }
-                    .font(.footnote)
-                    .foregroundStyle(Color.appWarning)
-                }
-            }
+        if case .failed(let message, _) = backgroundJobs.runningJobs {
             Section {
-                ForEach(jobs) { job in
-                    let summary = ActivityJobSummary(job: job, owner: owners[job.sessionID])
-                    Button {
-                        Task { await open(sessionID: job.sessionID) }
-                    } label: {
-                        ActivityJobRow(summary: summary)
-                    }
-                    .tint(.primary)
+                Label {
+                    Text("Couldn't refresh. Showing the last result. \(message)")
+                } icon: {
+                    Image(systemName: "exclamationmark.triangle")
                 }
-            } header: {
-                Text("Running")
+                .font(.footnote)
+                .foregroundStyle(Color.appWarning)
             }
+        }
+        Section {
+            ForEach(jobs) { job in
+                let summary = ActivityJobSummary(job: job, owner: owners[job.sessionID])
+                Button {
+                    Task { await open(sessionID: job.sessionID) }
+                } label: {
+                    ActivityJobRow(summary: summary)
+                }
+                .tint(.primary)
+            }
+        } header: {
+            Text("Running")
         }
     }
 
     private func reload() async {
+        inboxRefreshToken += 1
         await backgroundJobs.refreshRunningSessions()
     }
 

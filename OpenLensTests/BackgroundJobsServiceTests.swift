@@ -394,3 +394,15 @@ struct ServerRunningJobsTests {
         #expect(ActivityJobSummary(job: job, owner: nil).ownerTitle == nil)
     }
 }
+
+struct InboxOwnerLineTests {
+    @Test func namesProjectAndSession() {
+        let session = OCSession(
+            id: "s", projectID: nil, directory: "/work/OpenLens", parentID: nil, title: "Fix login",
+            version: nil, time: .init(created: 0, updated: 0), share: nil, revert: nil,
+            agent: nil, model: nil, outcome: nil
+        )
+        #expect(InboxRootView.ownerLine(for: session) == "OpenLens · Fix login")
+        #expect(InboxRootView.ownerLine(for: nil) == nil)
+    }
+}
