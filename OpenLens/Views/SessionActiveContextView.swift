@@ -65,6 +65,14 @@ struct SessionActiveContextView: View {
                 .font(isRetro ? RetroChatStyle.smallFont : .subheadline)
                 .monospacedDigit()
                 .foregroundStyle(ink)
+            if let count = chatClient.contextUsageSummary?.compactionCount {
+                Label(
+                    count == 0 ? "Not compacted yet" : count == 1 ? "Compacted once" : "Compacted \(count) times",
+                    systemImage: "archivebox"
+                )
+                .font(isRetro ? RetroChatStyle.smallFont : .subheadline)
+                .foregroundStyle(ink)
+            }
             Text(footnote)
                 .font(isRetro ? RetroChatStyle.smallFont : .footnote)
                 .foregroundStyle(secondaryInk)

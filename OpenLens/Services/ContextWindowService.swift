@@ -12,7 +12,8 @@ nonisolated struct OCV2ContextWindow: Equatable, Sendable {
     /// Token count at which the server compacts automatically.
     let compactionTrigger: Int?
     let throughSeq: Int
-    let compactionCount: Int
+    /// How many times the server compacted this session. Nil when it did not say, which is not the same as zero.
+    let compactionCount: Int?
 }
 
 nonisolated struct OCV2ContextUsageResponse: Decodable, Sendable {
@@ -33,7 +34,7 @@ nonisolated struct OCV2ContextUsageResponse: Decodable, Sendable {
             limit: window?.limit,
             compactionTrigger: window?.compactionTrigger,
             throughSeq: throughSeq,
-            compactionCount: compactionCount ?? 0
+            compactionCount: compactionCount
         )
     }
 }

@@ -69,6 +69,10 @@ enum ScreenshotFixtures {
         }
     }
 
+    static var opensContextStatus: Bool {
+        isEnabled && ProcessInfo.processInfo.arguments.contains("SCREENSHOT_CONTEXT_STATUS")
+    }
+
     static var opensActiveContext: Bool {
         isEnabled && ProcessInfo.processInfo.arguments.contains("SCREENSHOT_ACTIVE_CONTEXT")
     }
