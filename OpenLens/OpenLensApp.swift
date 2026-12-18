@@ -337,6 +337,7 @@ struct OpenLensApp: App {
         if ScreenshotFixtures.isEnabled, ScreenshotFixtures.launchTab == .activity {
             backgroundJobs.showScreenshotJobs(ScreenshotFixtures.activityJobs, sessionID: ScreenshotFixtures.defaultSessionID)
             backgroundJobs.registerParent(sessionID: "session-screenshot-3", parentID: "session-screenshot-2")
+            backgroundJobs.showScreenshotHistory(ScreenshotFixtures.activityHistory, scope: .server)
         }
         #endif
         let providers = ProvidersService(connection: connection)

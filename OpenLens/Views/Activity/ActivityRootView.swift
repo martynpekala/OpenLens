@@ -84,6 +84,11 @@ struct ActivityRootView: View {
                    let job = ActivityJobSummary.ordered(backgroundJobs.runningJobs.jobs).first {
                     selectedJobID = job.id
                     selectedJobSnapshot = job
+                } else if ScreenshotFixtures.isEnabled,
+                          ProcessInfo.processInfo.arguments.contains("SCREENSHOT_ACTIVITY_HISTORY_DETAIL"),
+                          let entry = backgroundJobs.history.last {
+                    selectedJobID = entry.id
+                    selectedJobSnapshot = entry.job
                 }
             }
             .task {
@@ -113,6 +118,7 @@ struct ActivityRootView: View {
                     .listRowSeparator(.hidden)
             }
             jobsSections
+            historySection
         }
         .environment(\.defaultMinListRowHeight, 0)
     }
@@ -150,6 +156,39 @@ struct ActivityRootView: View {
             }
         case .loaded, .failed:
             jobList
+        }
+    }
+
+    @ViewBuilder
+    private var historySection: some View {
+        let entries = backgroundJobs.history
+        if !entries.isEmpty {
+            Section {
+                ForEach(entries) { entry in
+                    Button {
+                        selectedJobID = entry.id
+                        selectedJobSnapshot = entry.job
+                    } label: {
+                        ActivityHistoryRow(entry: entry, owner: owners[entry.job.sessionID])
+                    }
+                    .tint(.primary)
+                    .listRowBackground(usesSplitLayout && selectedJobID == entry.id ? Color.appTertiary : nil)
+                    .accessibilityAddTraits(selectedJobID == entry.id ? .isSelected : [])
+                }
+            } header: {
+                Text("Recent")
+            } footer: {
+                Text(Self.historyCaption(for: backgroundJobs.historyScope))
+            }
+        }
+    }
+
+    static func historyCaption(for scope: BackgroundJobsService.HistoryScope) -> String {
+        switch scope {
+        case .server:
+            "Jobs the server reports as finished. A job leaving the running list is not a sign it succeeded."
+        case .observedOnly, .notLoaded:
+            "This server lists only running jobs, so Recent shows what this device saw finish since the app connected. Their result is unknown; open the session to check."
         }
     }
 
@@ -215,6 +254,7 @@ struct ActivityRootView: View {
                 job: job,
                 owner: owners[job.sessionID],
                 isStillRunning: backgroundJobs.runningJobs.jobs.contains { $0.id == job.id },
+                historyEntry: backgroundJobs.history.first { $0.id == job.id },
                 openSession: { Task { await open(sessionID: job.sessionID) } },
                 openChildSession: job.childSessionID.map { child in { Task { await open(sessionID: child) } } },
                 setsNavigationTitle: !usesSplitLayout
@@ -238,6 +278,7 @@ struct ActivityRootView: View {
     private func reload() async {
         inboxRefreshToken += 1
         await backgroundJobs.refreshRunningSessions()
+        await backgroundJobs.refreshHistory()
     }
 
     /// Only the session records are read (each job's session and its ancestors), never their conversations.
@@ -320,6 +361,8 @@ struct ActivityJobDetailView: View {
     let owner: OCSession?
     /// False once the job has left the server's running list.
     let isStillRunning: Bool
+    /// How the job ended, once it is in the history.
+    var historyEntry: BackgroundJobsService.HistoryEntry?
     let openSession: () -> Void
     /// Opens the conversation of the subagent that runs this job.
     var openChildSession: (() -> Void)?
@@ -367,7 +410,9 @@ struct ActivityJobDetailView: View {
                         .font(.footnote)
                         .foregroundStyle(outcomeIsFailure(outcome) ? Color.appWarning : Color.appSecondary)
                 } else if !isStillRunning {
-                    Text("This job is no longer in the running list. Open the session to see how it ended.")
+                    Text(historyEntry?.ending == .unknown || historyEntry == nil
+                        ? "This job is no longer in the running list and the server gave no result. Open the session to see how it ended."
+                        : "Open the session to see the result.")
                         .font(.footnote)
                         .foregroundStyle(Color.appSecondary)
                 }
@@ -377,6 +422,9 @@ struct ActivityJobDetailView: View {
     }
 
     private var statusText: String {
+        if let historyEntry {
+            return Self.endingName(historyEntry.ending)
+        }
         if !isStillRunning && job.isRunning { return "No longer running" }
         return BackgroundJobRow.statusName(for: job.status)
     }
@@ -410,6 +458,15 @@ struct ActivityJobDetailView: View {
         let name = BackgroundJobRow.title(for: job)
         guard let ownerTitle else { return "\(name). Other jobs keep running." }
         return "\(name) in \u{201C}\(ownerTitle)\u{201D}. Other jobs keep running."
+    }
+
+    static func endingName(_ ending: BackgroundJobsService.JobEnding) -> String {
+        switch ending {
+        case .completed: "Completed"
+        case .failed: "Failed"
+        case .cancelled: "Cancelled"
+        case .unknown: "Ended, result unknown"
+        }
     }
 
     private func outcomeIsFailure(_ outcome: BackgroundJobsService.CancelOutcome) -> Bool {
@@ -468,5 +525,63 @@ private struct ActivityNodeView: View {
         .tint(.primary)
         .listRowBackground(highlightsSelection && selectedJobID == node.job.id ? Color.appTertiary : nil)
         .accessibilityAddTraits(selectedJobID == node.job.id ? .isSelected : [])
+    }
+}
+
+private struct ActivityHistoryRow: View {
+    let entry: BackgroundJobsService.HistoryEntry
+    let owner: OCSession?
+
+    var body: some View {
+        let summary = ActivityJobSummary(job: entry.job, owner: owner)
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
+            Image(systemName: symbol)
+                .foregroundStyle(tint)
+                .frame(width: 22)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(summary.title)
+                    .font(entry.job.kind == .shell ? .system(size: 14, design: .monospaced) : .system(size: 15, weight: .medium))
+                    .lineLimit(2)
+                if let ownerTitle = summary.ownerTitle {
+                    Text(ownerTitle).font(.system(size: 13)).lineLimit(1)
+                }
+                HStack(spacing: 4) {
+                    Text(ActivityJobDetailView.endingName(entry.ending))
+                    if let endedAt = entry.endedAt {
+                        Text("·")
+                        Text(endedAt, style: .relative)
+                        Text("ago")
+                    }
+                }
+                .font(.system(size: 12))
+                .foregroundStyle(Color.appSecondary)
+            }
+            Spacer(minLength: 0)
+            Image(systemName: "chevron.right")
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(Color.appSecondary)
+                .accessibilityHidden(true)
+        }
+        .padding(.vertical, 2)
+        .accessibilityElement(children: .combine)
+        .accessibilityHint("Shows the job and opens its session")
+    }
+
+    private var symbol: String {
+        switch entry.ending {
+        case .completed: "checkmark.circle.fill"
+        case .failed: "xmark.octagon.fill"
+        case .cancelled: "slash.circle"
+        case .unknown: "questionmark.circle"
+        }
+    }
+
+    private var tint: Color {
+        switch entry.ending {
+        case .completed: .green
+        case .failed: .red
+        case .cancelled, .unknown: Color.appSecondary
+        }
     }
 }

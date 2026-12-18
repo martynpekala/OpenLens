@@ -47,6 +47,38 @@ final class BackgroundJobsService {
 
     private(set) var runningJobs: RunningJobs = .loading
 
+    /// How a job ended, as far as it is known.
+    enum JobEnding: Equatable, Sendable {
+        case completed, failed, cancelled
+        /// It left the running list and the server gave no result.
+        case unknown
+    }
+
+    struct HistoryEntry: Equatable, Identifiable, Sendable {
+        let job: OCV2Job
+        let ending: JobEnding
+        /// When it ended: the server's time, or when this device noticed it was gone.
+        let endedAt: Date?
+        /// Seen ending only on this device; the server has no record of its result.
+        let isObservedOnly: Bool
+        var id: String { job.id }
+    }
+
+    /// What the history covers, for the caption.
+    enum HistoryScope: Equatable, Sendable {
+        case notLoaded
+        /// The server returned finished jobs.
+        case server
+        /// The server listed only running jobs, so history is what this device saw end.
+        case observedOnly
+    }
+
+    private(set) var history: [HistoryEntry] = []
+    private(set) var historyScope: HistoryScope = .notLoaded
+    @ObservationIgnored private var serverHistory: [HistoryEntry] = []
+    @ObservationIgnored private var observedEnds: [String: HistoryEntry] = [:]
+    static let historyLimit = 50
+
     /// Known parent of a session (child session → parent), learned from session records.
     private(set) var sessionParents: [String: String] = [:]
 
@@ -123,6 +155,60 @@ final class BackgroundJobsService {
         }
     }
 
+    /// A job that was running and is gone from the running list ended; leaving the list does not mean success.
+    private func noteDisappeared(previous: [OCV2Job], latest: [OCV2Job]) {
+        let stillRunning = Set(latest.map(\.id))
+        let known = Set(serverHistory.map(\.id))
+        for job in previous where !stillRunning.contains(job.id) && !known.contains(job.id) {
+            observedEnds[job.id] = HistoryEntry(job: job, ending: .unknown, endedAt: .now, isObservedOnly: true)
+        }
+        rebuildHistory()
+    }
+
+    private func rebuildHistory() {
+        let serverIDs = Set(serverHistory.map(\.id))
+        // The server's answer replaces a local observation: each job appears once.
+        let observed = observedEnds.values.filter { !serverIDs.contains($0.id) }
+        history = (serverHistory + observed)
+            .sorted { ($0.endedAt ?? .distantPast) > ($1.endedAt ?? .distantPast) }
+            .prefix(Self.historyLimit)
+            .map { $0 }
+    }
+
+    /// Reads finished jobs from the server. Without finished jobs in the answer, history is what this device saw end.
+    func refreshHistory() async {
+        #if DEBUG
+        if isShowingScreenshotJobs { return }
+        #endif
+        guard let client = currentClient(), clientWithoutJobs != ObjectIdentifier(client) else { return }
+        do {
+            guard let jobs = try await client.listJobs() else { return }
+            guard client === connection.client else { return }
+            let finished = jobs.filter { !$0.isRunning }
+            serverHistory = finished.map { job in
+                HistoryEntry(
+                    job: job,
+                    ending: Self.ending(of: job.status),
+                    endedAt: job.completedAt.map { Date(timeIntervalSince1970: $0 / 1000) },
+                    isObservedOnly: false
+                )
+            }
+            historyScope = finished.isEmpty ? .observedOnly : .server
+            rebuildHistory()
+        } catch {
+            // Keep what is known; the next refresh tries again.
+        }
+    }
+
+    nonisolated static func ending(of status: OCV2Job.Status) -> JobEnding {
+        switch status {
+        case .completed: .completed
+        case .error: .failed
+        case .cancelled: .cancelled
+        case .running, .other: .unknown
+        }
+    }
+
     /// A cancel the server accepted while the job was still stopping shows
     /// its result once the job ends.
     private func resolveRequestedCancels(in jobs: [OCV2Job]) {
@@ -145,6 +231,10 @@ final class BackgroundJobsService {
             lists = [:]
             cancelOutcomes = [:]
             runningJobs = .loading
+            history = []
+            historyScope = .notLoaded
+            serverHistory = []
+            observedEnds = [:]
             sessionParents = [:]
             clientWithoutJobs = nil
         }
@@ -167,7 +257,10 @@ final class BackgroundJobsService {
             guard client === connection.client else { return }
             if let jobs {
                 // A refresh replaces the list; it never merges with the previous one.
-                runningJobs = .loaded(jobs.filter(\.isRunning))
+                let now = runningJobs.jobs.filter(\.isRunning)
+                let latest = jobs.filter(\.isRunning)
+                noteDisappeared(previous: now, latest: latest)
+                runningJobs = .loaded(latest)
             } else {
                 clientWithoutJobs = ObjectIdentifier(client)
                 runningJobs = .unsupported
@@ -201,6 +294,7 @@ final class BackgroundJobsService {
                 await refresh(sessionID: sessionID)
             }
             await refreshRunningSessions()
+            await refreshHistory()
         } while needsAnotherReload
     }
 
@@ -260,6 +354,11 @@ final class BackgroundJobsService {
         lists[sessionID] = .loaded(jobs)
         runningJobs = .loaded(jobs.filter(\.isRunning))
         isShowingScreenshotJobs = true
+    }
+
+    func showScreenshotHistory(_ entries: [HistoryEntry], scope: HistoryScope) {
+        history = entries
+        historyScope = scope
     }
     #endif
 }

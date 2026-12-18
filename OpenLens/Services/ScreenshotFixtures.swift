@@ -35,6 +35,24 @@ enum ScreenshotFixtures {
         return (try? JSONDecoder().decode([OCV2Job].self, from: Data(json.utf8))) ?? []
     }
 
+    /// Recently finished jobs for the Activity tab.
+    static var activityHistory: [BackgroundJobsService.HistoryEntry] {
+        let now = Date().timeIntervalSince1970 * 1000
+        func job(_ id: String, _ kind: String, _ status: String, _ title: String, ended: Double) -> OCV2Job? {
+            let json = #"{"kind":"\#(kind)","id":"\#(id)","sessionID":"session-screenshot-1","status":"\#(status)","title":"\#(title)","command":"\#(title)","time":{"started":\#(ended - 120_000),"completed":\#(ended)}}"#
+            return try? JSONDecoder().decode(OCV2Job.self, from: Data(json.utf8))
+        }
+        let rows: [(OCV2Job?, BackgroundJobsService.JobEnding, Double, Bool)] = [
+            (job("h1", "shell", "completed", "swift build", ended: now - 6 * 60_000), .completed, now - 6 * 60_000, false),
+            (job("h2", "shell", "error", "npm run lint", ended: now - 25 * 60_000), .failed, now - 25 * 60_000, false),
+            (job("h3", "subagent", "cancelled", "Explore", ended: now - 70 * 60_000), .cancelled, now - 70 * 60_000, false),
+            (job("h4", "shell", "running", "git fetch", ended: now - 2 * 3_600_000), .unknown, now - 2 * 3_600_000, true),
+        ]
+        return rows.compactMap { job, ending, at, observed in
+            job.map { BackgroundJobsService.HistoryEntry(job: $0, ending: ending, endedAt: Date(timeIntervalSince1970: at / 1000), isObservedOnly: observed) }
+        }
+    }
+
     static var showsContextUsage: Bool {
         isEnabled && ProcessInfo.processInfo.arguments.contains("SCREENSHOT_CONTEXT_USAGE")
     }

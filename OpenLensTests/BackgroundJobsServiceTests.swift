@@ -495,3 +495,57 @@ struct ActivityJobTreeTests {
         #expect(await jobs.sessionIDsWithRunningJobs == ["kid", "main"])
     }
 }
+
+@MainActor
+struct ActivityHistoryTests {
+    private func makeService(_ transport: JobsTransport) async throws -> BackgroundJobsService {
+        let api = OpenCodeClient(baseURL: URL(string: "https://example.com")!, transport: transport)
+        let connection = ConnectionManager(testClient: api, capabilities: try await api.probeCapabilities())
+        return BackgroundJobsService(connection: connection)
+    }
+
+    @Test func serverFinishedJobsKeepTheirEnding() async throws {
+        let transport = JobsTransport()
+        await transport.setJobs([
+            JobFixture.shell(id: "a", status: "completed"),
+            JobFixture.shell(id: "b", status: "error"),
+            JobFixture.shell(id: "c", status: "cancelled"),
+            JobFixture.shell(id: "d", status: "running"),
+        ])
+        let jobs = try await makeService(transport)
+        await jobs.refreshHistory()
+
+        #expect(jobs.historyScope == .server)
+        #expect(Set(jobs.history.map(\.id)) == ["a", "b", "c"])
+        #expect(jobs.history.first { $0.id == "b" }?.ending == .failed)
+    }
+
+    @Test func aJobLeavingTheRunningListIsUnknownNotSuccess() async throws {
+        let transport = JobsTransport()
+        await transport.setJobs([JobFixture.shell(id: "a", status: "running")])
+        let jobs = try await makeService(transport)
+        await jobs.refreshRunningSessions()
+        await transport.setJobs([])
+        await jobs.refreshRunningSessions()
+        await jobs.refreshHistory()
+
+        #expect(jobs.history.map(\.ending) == [.unknown])
+        #expect(jobs.history.first?.isObservedOnly == true)
+        #expect(jobs.historyScope == .observedOnly)
+    }
+
+    @Test func theServersResultReplacesTheObservationOnce() async throws {
+        let transport = JobsTransport()
+        await transport.setJobs([JobFixture.shell(id: "a", status: "running")])
+        let jobs = try await makeService(transport)
+        await jobs.refreshRunningSessions()
+        await transport.setJobs([JobFixture.shell(id: "a", status: "completed")])
+        await jobs.refreshRunningSessions()
+        await jobs.refreshHistory()
+        await jobs.refreshHistory()
+
+        #expect(jobs.history.map(\.id) == ["a"])
+        #expect(jobs.history.first?.ending == .completed)
+        #expect(jobs.history.first?.isObservedOnly == false)
+    }
+}
