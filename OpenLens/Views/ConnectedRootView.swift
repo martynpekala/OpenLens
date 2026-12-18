@@ -92,6 +92,7 @@ struct ConnectedRootView: View {
         .task(id: chatClient.isLoading) {
             await recoverSessionStateWhileLoading()
         }
+        .background { SummaryActivityDriver() }
     }
 
     private func tabLabel(for tab: AppTab, selectedTab: AppTab) -> some View {
@@ -615,5 +616,65 @@ struct SettingsSplitView: View {
                 router.settingsCategory = section
             }
         }
+    }
+}
+
+/// Feeds the optional summary Live Activity while the app is running and connected.
+/// Nothing is sent anywhere: counts go to ActivityKit only, and only when the user has switched it on.
+private struct SummaryActivityDriver: View {
+    @Environment(\.backgroundJobs) private var backgroundJobs
+    @Environment(\.inboxService) private var inboxService
+    @Environment(\.connection) private var connection
+    @Environment(\.scenePhase) private var scenePhase
+    @AppStorage(AppPreferenceKeys.summaryLiveActivityEnabled) private var enabled = false
+    @State private var controller = SummaryLiveActivityController()
+    @State private var waiting = 0
+
+    private struct Key: Equatable {
+        let enabled: Bool
+        let working: Int
+        let waiting: Int
+        let outcome: OpenLensSummaryAttributes.ContentState.Outcome?
+        let connected: Bool
+        let active: Bool
+    }
+
+    private var lastOutcome: OpenLensSummaryAttributes.ContentState.Outcome? {
+        let latest = backgroundJobs.history.max { ($0.endedAt ?? .distantPast) < ($1.endedAt ?? .distantPast) }
+        switch latest?.ending {
+        case .completed?: return .completed
+        case .failed?: return .failed
+        default: return nil
+        }
+    }
+
+    private var key: Key {
+        Key(enabled: enabled, working: backgroundJobs.sessionIDsWithRunningJobs.count, waiting: waiting,
+            outcome: lastOutcome, connected: connection.isConnected, active: scenePhase == .active)
+    }
+
+    var body: some View {
+        Color.clear
+            .frame(width: 0, height: 0)
+            .task(id: key) {
+                let current = key
+                guard current.enabled else { await controller.end(); return }
+                if !current.connected {
+                    await controller.end()
+                    return
+                }
+                await controller.update(.init(
+                    working: current.working, waiting: current.waiting, lastOutcome: current.outcome, updatedAt: Date()
+                ))
+            }
+            .task(id: enabled && scenePhase == .active) {
+                guard enabled, scenePhase == .active else { return }
+                while !Task.isCancelled {
+                    if let snapshot = try? await inboxService.loadInbox() {
+                        waiting = snapshot.pendingRequestCount
+                    }
+                    try? await Task.sleep(for: .seconds(30))
+                }
+            }
     }
 }

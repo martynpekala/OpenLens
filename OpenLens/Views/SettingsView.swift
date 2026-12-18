@@ -68,6 +68,7 @@ struct SettingsView: View {
     @AppStorage(AppPreferenceKeys.autoReconnect) private var autoReconnect = true
     @AppStorage(AppPreferenceKeys.hapticsEnabled) private var hapticsEnabled = true
     @AppStorage(AppPreferenceKeys.liveActivitiesEnabled) private var liveActivitiesEnabled = true
+    @AppStorage(AppPreferenceKeys.summaryLiveActivityEnabled) private var summaryLiveActivityEnabled = false
     @AppStorage(AppPreferenceKeys.chatTextScale) private var chatTextScale = ChatTextScale.defaultValue
     private let accentColor = AccentColorPreference.shared
     @AppStorage(FeatureFlags.debugFeaturesKey) private var debugFeaturesEnabled = FeatureFlags.debugFeaturesDefault
@@ -109,6 +110,13 @@ struct SettingsView: View {
                 }
                 Toggle(isOn: $liveActivitiesEnabled) {
                     preferenceLabel(AppText.settingsLiveActivities, subtitle: AppText.settingsLiveActivitiesSubtitle, icon: "platter.filled.top.iphone")
+                }
+                Toggle(isOn: $summaryLiveActivityEnabled) {
+                    preferenceLabel(
+                        "Activity Summary",
+                        subtitle: "Shows how many sessions are working and how many decisions wait on the Lock Screen. Counts only, never prompts or paths. Updates only while the app is running.",
+                        icon: "square.stack.3d.up"
+                    )
                 }
                 Toggle(isOn: $autoReconnect) {
                     preferenceLabel(AppText.autoReconnect, subtitle: AppText.autoReconnectSubtitle, icon: "arrow.triangle.2.circlepath")

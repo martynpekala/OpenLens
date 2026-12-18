@@ -5,5 +5,6 @@ import WidgetKit
 struct OpenLensActivityWidgetBundle: WidgetBundle {
     var body: some Widget {
         OpenLensLiveActivity()
+        OpenLensSummaryLiveActivity()
     }
 }
