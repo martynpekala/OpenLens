@@ -50,6 +50,12 @@ struct ActivityRootView: View {
     @State private var selectedJobID: String?
     /// Last known copy of the selected job, kept after it leaves the running list.
     @State private var selectedJobSnapshot: OCV2Job?
+    @Environment(\.inboxService) private var inboxService
+    /// "jobs" (the list with a detail pane) or "sessions" (one card per conversation). Kept across launches.
+    @AppStorage("activityWideMode") private var wideMode = "jobs"
+    @AppStorage("activityPinnedSessions") private var pinnedRaw = "[]"
+    @State private var decisionSessionIDs: [String] = []
+    @State private var inboxLoadedAt: Date?
 
     private var usesSplitLayout: Bool {
         horizontalSizeClass == .regular && contentWidth >= 700
@@ -57,7 +63,9 @@ struct ActivityRootView: View {
 
     var body: some View {
         Group {
-            if usesSplitLayout {
+            if usesSplitLayout, wideMode == "sessions" {
+                monitorView
+            } else if usesSplitLayout {
                 HStack(spacing: 0) {
                     content.frame(width: 380)
                     Divider()
@@ -77,6 +85,18 @@ struct ActivityRootView: View {
             .onChange(of: backgroundJobs.runningJobs) { _, _ in refreshSnapshot() }
             .navigationTitle("Activity")
             .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                if usesSplitLayout {
+                    ToolbarItem(placement: .principal) {
+                        Picker("View", selection: $wideMode) {
+                            Text("Jobs").tag("jobs")
+                            Text("By Session").tag("sessions")
+                        }
+                        .pickerStyle(.segmented)
+                        .frame(width: 240)
+                    }
+                }
+            }
             .task {
                 await reload()
                 if ScreenshotFixtures.isEnabled,
@@ -96,6 +116,7 @@ struct ActivityRootView: View {
                 while !Task.isCancelled {
                     try? await Task.sleep(for: .seconds(20))
                     inboxRefreshToken += 1
+                    await loadDecisions()
                 }
             }
             .task(id: backgroundJobs.runningJobs) { await loadOwners() }
@@ -277,6 +298,7 @@ struct ActivityRootView: View {
 
     private func reload() async {
         inboxRefreshToken += 1
+        await loadDecisions()
         await backgroundJobs.refreshRunningSessions()
         await backgroundJobs.refreshHistory()
     }
@@ -299,6 +321,121 @@ struct ActivityRootView: View {
                 next = session.parentID?.nilIfBlank
             }
         }
+    }
+
+    // MARK: - By Session
+
+    private var pins: Set<String> { ActivityMonitor.decodePins(pinnedRaw) }
+
+    private var monitorCards: [ActivityMonitorCard] {
+        ActivityMonitor.cards(
+            runningJobs: backgroundJobs.runningJobs.jobs, history: backgroundJobs.history,
+            pendingDecisionSessionIDs: decisionSessionIDs, parents: backgroundJobs.sessionParents, pinned: pins
+        )
+    }
+
+    private func togglePin(_ id: String) {
+        var current = pins
+        if current.contains(id) { current.remove(id) } else { current.insert(id) }
+        pinnedRaw = ActivityMonitor.encodePins(current)
+    }
+
+    private func loadDecisions() async {
+        guard let snapshot = try? await inboxService.loadInbox() else { return }
+        decisionSessionIDs = snapshot.permissions.compactMap(\.sessionID) + snapshot.questions.map(\.sessionID) + snapshot.sessionForms.map(\.sessionID)
+        inboxLoadedAt = Date()
+    }
+
+    private var monitorView: some View {
+        let cards = monitorCards
+        return ScrollView {
+            VStack(alignment: .leading, spacing: 12) {
+                if case .failed(let message, _) = backgroundJobs.runningJobs {
+                    Label("Couldn't refresh (\(message)). Showing the last data\(inboxLoadedAt.map { ", decisions from \($0.formatted(.relative(presentation: .named)))" } ?? "").", systemImage: "exclamationmark.triangle")
+                        .font(.footnote).foregroundStyle(Color.appWarning)
+                }
+                if cards.isEmpty {
+                    ContentUnavailableView("Nothing to Monitor", systemImage: "rectangle.3.group",
+                                           description: Text("Running jobs, decisions and recent results appear here per conversation. Pin a conversation to keep it here."))
+                } else {
+                    let grouped = Dictionary(grouping: cards) { $0.isPinned ? "Pinned" : (projectName(for: $0.sessionID) ?? "Other") }
+                    let titles = grouped.keys.sorted { a, b in
+                        if a == "Pinned" { return true }
+                        if b == "Pinned" { return false }
+                        return a < b
+                    }
+                    ForEach(titles, id: \.self) { title in
+                        Text(title).font(.footnote.weight(.semibold)).foregroundStyle(Color.appSecondary).padding(.top, 6)
+                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 280), spacing: 12)], spacing: 12) {
+                            ForEach(grouped[title] ?? []) { card in
+                                monitorCard(card)
+                            }
+                        }
+                    }
+                }
+            }
+            .padding(20)
+        }
+        .background(Color.appBackground)
+        .task(id: monitorCards.map(\.sessionID)) {
+            for id in monitorCards.map(\.sessionID) where owners[id] == nil {
+                if let session = try? await sessionsService.getSession(id: id) { owners[id] = session }
+            }
+        }
+    }
+
+    private func projectName(for sessionID: String) -> String? {
+        owners[sessionID].flatMap(ActivityJobSummary.projectName(for:))
+    }
+
+    private func monitorCard(_ card: ActivityMonitorCard) -> some View {
+        Button {
+            Task { await open(sessionID: card.sessionID) }
+        } label: {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack {
+                    Text(owners[card.sessionID]?.title.nilIfBlank ?? "Conversation")
+                        .font(.system(size: 15, weight: .semibold)).lineLimit(2)
+                    Spacer()
+                    if card.isPinned { Image(systemName: "pin.fill").font(.system(size: 12)).foregroundStyle(Color.appSecondary) }
+                }
+                if let project = projectName(for: card.sessionID) {
+                    Text(project).font(.footnote).foregroundStyle(Color.appSecondary)
+                }
+                Divider()
+                monitorLine("Progress", card.runningJobs > 0 ? "\(card.runningJobs) running" : "Nothing running", tone: card.runningJobs > 0 ? .primary : .secondary)
+                monitorLine("Decisions", card.pendingDecisions > 0 ? "\(card.pendingDecisions) waiting for you" : "None waiting", tone: card.pendingDecisions > 0 ? Color.appWarning : .secondary)
+                monitorLine("Last result", Self.resultText(card), tone: .secondary)
+            }
+            .padding(14)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Color.appSurface, in: RoundedRectangle(cornerRadius: 12))
+        }
+        .buttonStyle(.plain)
+        .contextMenu {
+            Button(card.isPinned ? "Unpin" : "Pin", systemImage: card.isPinned ? "pin.slash" : "pin") { togglePin(card.sessionID) }
+        }
+    }
+
+    private func monitorLine(_ title: String, _ value: String, tone: Color) -> some View {
+        HStack(alignment: .firstTextBaseline) {
+            Text(title).font(.footnote).foregroundStyle(Color.appSecondary)
+            Spacer()
+            Text(value).font(.footnote).foregroundStyle(tone).multilineTextAlignment(.trailing)
+        }
+    }
+
+    static func resultText(_ card: ActivityMonitorCard) -> String {
+        guard let ending = card.lastEnding else { return "None recently" }
+        let word: String
+        switch ending {
+        case .completed: word = "Completed"
+        case .failed: word = "Failed"
+        case .cancelled: word = "Cancelled"
+        case .unknown: word = "Finished, result unknown"
+        }
+        let when = card.lastEndedAt.map { " " + $0.formatted(.relative(presentation: .named)) } ?? ""
+        return word + when
     }
 
     private func open(sessionID: String) async {
