@@ -62,6 +62,7 @@ struct ReviewRootView: View {
     @State private var splitSelectedFileID: String?
     @State private var contentWidth: CGFloat = 0
     @State private var didRestoreFile = false
+    @State private var askDraft: AskAboutChangesSheet.Draft?
     @State private var availableSessions: [OCSession] = []
     @State private var nextSessionsCursor: String?
     @State private var sessionsPagingState: ReviewSessionPickerList.PagingState = .idle
@@ -99,6 +100,14 @@ struct ReviewRootView: View {
         }
         .onChange(of: selectedReviewSession) { _, session in
             router.reviewContinuity.select(session: session)
+            if ScreenshotFixtures.isEnabled, askDraft == nil, let session,
+               ProcessInfo.processInfo.arguments.contains("SCREENSHOT_REVIEW_ASK") {
+                let selection = DiffLineSelection(filePath: "OpenLens/Views/Review/ReviewRootView.swift", lines: [
+                    UnifiedDiffLine(id: "r1", kind: .removed, oldLineNumber: 314, newLineNumber: nil, text: "    Text(file.path)"),
+                    UnifiedDiffLine(id: "a1", kind: .added, oldLineNumber: nil, newLineNumber: 314, text: "    FileChangeIdentityView(file: file)"),
+                ])
+                askDraft = AskAboutChangesSheet.Draft(session: session, text: selection.draftText + "Why was the path split?")
+            }
         }
         .onChange(of: selectedScopeState.files.map(\.id)) { _, ids in
             restoreFileIfNeeded(availableIDs: ids)
@@ -120,6 +129,14 @@ struct ReviewRootView: View {
         }
         .sheet(item: $selectedFile) { file in
             diffDetail(file, isEmbedded: false)
+        }
+        .sheet(item: $askDraft) { draft in
+            AskAboutChangesSheet(draft: draft, currentChatSessionID: chatClient.currentSession?.id) { text in
+                chatClient.stageDraft(text, forSessionID: draft.session.id)
+                selectedFile = nil
+                askDraft = nil
+                router.selectChatSession(draft.session)
+            }
         }
         .sheet(isPresented: $isInboxPresented, onDismiss: {
             Task {
@@ -211,7 +228,11 @@ struct ReviewRootView: View {
             file: file,
             isEmbedded: isEmbedded,
             initialScrollOffset: continuity.offset(forFile: file.id),
-            onScrollOffsetChange: { continuity.recordOffset($0, forFile: file.id) }
+            onScrollOffsetChange: { continuity.recordOffset($0, forFile: file.id) },
+            onAskAboutSelection: selectedReviewSession == nil ? nil : { selection in
+                guard let session = selectedReviewSession else { return }
+                askDraft = AskAboutChangesSheet.Draft(session: session, text: selection.draftText)
+            }
         )
     }
 

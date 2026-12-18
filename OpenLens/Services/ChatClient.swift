@@ -3364,6 +3364,23 @@ final class ChatClient: SSEEventHandlerDelegate {
         stoppedStateClearTask = nil
     }
 
+    // MARK: - Draft staging
+
+    /// Adds text to a session's unsent draft without touching any other session's draft.
+    /// The text that was already there stays, with the addition after it.
+    func stageDraft(_ text: String, forSessionID sessionID: String) {
+        if currentSession == nil || currentSession?.id == sessionID {
+            inputText = Self.appendingDraft(inputText, text)
+        } else {
+            draftsBySessionID[sessionID] = Self.appendingDraft(draftsBySessionID[sessionID], text)
+        }
+    }
+
+    nonisolated static func appendingDraft(_ existing: String?, _ addition: String) -> String {
+        guard let existing = existing?.nilIfBlank else { return addition }
+        return existing.trimmingCharacters(in: .newlines) + "\n\n" + addition
+    }
+
     // MARK: - Send Message
 
     func send() {

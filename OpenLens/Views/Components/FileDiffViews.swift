@@ -136,6 +136,9 @@ struct FileDiffDetailView: View {
     /// Restores the scroll position when the view is rebuilt (for example after folding the device).
     var initialScrollOffset: CGFloat = 0
     var onScrollOffsetChange: ((CGFloat) -> Void)?
+    /// When set, diff lines can be picked and a question about them started.
+    var onAskAboutSelection: ((DiffLineSelection) -> Void)?
+    @State private var selection: DiffLineSelection?
 
     @Environment(\.dismiss) private var dismiss
     @State private var displayMode: DisplayMode
@@ -146,8 +149,10 @@ struct FileDiffDetailView: View {
         file: ReviewFileChange,
         isEmbedded: Bool = false,
         initialScrollOffset: CGFloat = 0,
-        onScrollOffsetChange: ((CGFloat) -> Void)? = nil
+        onScrollOffsetChange: ((CGFloat) -> Void)? = nil,
+        onAskAboutSelection: ((DiffLineSelection) -> Void)? = nil
     ) {
+        self.onAskAboutSelection = onAskAboutSelection
         self.file = file
         self.isEmbedded = isEmbedded
         self.initialScrollOffset = initialScrollOffset
@@ -201,6 +206,23 @@ struct FileDiffDetailView: View {
             .padding(.horizontal, 20)
             .padding(.vertical, 20)
         }
+        .safeAreaInset(edge: .bottom) {
+            if let selection, let onAskAboutSelection {
+                Button {
+                    onAskAboutSelection(selection)
+                } label: {
+                    Label("Ask about \(selection.summary)", systemImage: "questionmark.bubble")
+                        .font(.system(size: 15, weight: .semibold))
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 12)
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(Color.appAccent)
+                .padding(.horizontal, 20)
+                .padding(.bottom, 8)
+            }
+        }
+        .onChange(of: file) { _, _ in selection = nil }
         .scrollPosition($scrollPosition)
         .onScrollGeometryChange(for: CGFloat.self) { $0.contentOffset.y } action: { _, offset in
             if hasRestoredScroll { onScrollOffsetChange?(offset) }
@@ -244,7 +266,10 @@ struct FileDiffDetailView: View {
     private var content: some View {
         switch displayMode {
         case .changed:
-            UnifiedDiffView(file: file)
+            UnifiedDiffView(
+                file: file,
+                onSelectionChange: onAskAboutSelection == nil ? nil : { selection = $0 }
+            )
         case .before:
             codeCard(title: "Before", text: file.beforeText ?? "No previous content.", tint: Color.red.opacity(0.08))
         case .after:
@@ -395,8 +420,11 @@ private struct CodeListingView: View {
 
 struct UnifiedDiffView: View {
     let file: ReviewFileChange
+    /// When set, lines can be picked (tap the first and last line) and the pick is reported here.
+    var onSelectionChange: ((DiffLineSelection?) -> Void)?
     /// `nil` until the diff for `file` has been built.
     @State private var hunks: [UnifiedDiffHunk]?
+    @State private var picker = DiffLinePicker()
 
     var body: some View {
         Group {
@@ -407,6 +435,19 @@ struct UnifiedDiffView: View {
                     .frame(maxWidth: .infinity, minHeight: 120)
             }
         }
+        .onChange(of: picker) { _, picker in
+            guard let onSelectionChange else { return }
+            guard !picker.isEmpty,
+                  let lines = hunks?.lazy.map(\.lines).first(where: { $0.contains { picker.selectedIDs.contains($0.id) } }) else {
+                onSelectionChange(nil)
+                return
+            }
+            onSelectionChange(DiffLineSelection(
+                filePath: file.path,
+                lines: lines.filter { picker.selectedIDs.contains($0.id) }
+            ))
+        }
+        .onChange(of: file) { _, _ in picker.clear() }
         .task(id: file) {
             // Files without a server patch fall back to an O(n·m) line diff,
             // so build it off the main thread and outside `init` (which runs
@@ -444,8 +485,18 @@ struct UnifiedDiffView: View {
 
                             ScrollView(.horizontal, showsIndicators: false) {
                                 LazyVStack(alignment: .leading, spacing: 2) {
+                                    let lineIDs = hunk.lines.map(\.id)
                                     ForEach(hunk.lines) { line in
-                                        UnifiedDiffLineRow(line: line, codeWidth: codeWidth)
+                                        UnifiedDiffLineRow(
+                                            line: line,
+                                            codeWidth: codeWidth,
+                                            isSelected: picker.selectedIDs.contains(line.id),
+                                            isSelectable: onSelectionChange != nil
+                                        )
+                                        .onTapGesture {
+                                            guard onSelectionChange != nil else { return }
+                                            picker.tap(line.id, in: lineIDs)
+                                        }
                                     }
                                 }
                                 .padding(.horizontal, 10)
@@ -462,6 +513,8 @@ struct UnifiedDiffView: View {
 private struct UnifiedDiffLineRow: View {
     let line: UnifiedDiffLine
     let codeWidth: CGFloat
+    var isSelected = false
+    var isSelectable = false
 
     var body: some View {
         HStack(alignment: .top, spacing: 12) {
@@ -483,7 +536,7 @@ private struct UnifiedDiffLineRow: View {
             Text(line.text.isEmpty ? " " : line.text)
                 .font(.system(size: CodeFont.size, design: .monospaced))
                 .foregroundStyle(Color.appPrimary)
-                .textSelection(.enabled)
+                .modifier(OptionalTextSelection(isEnabled: !isSelectable))
                 .unwrappedCodeLine(minWidth: codeWidth)
         }
         .padding(.horizontal, 8)
@@ -492,6 +545,14 @@ private struct UnifiedDiffLineRow: View {
             RoundedRectangle(cornerRadius: 10, style: .continuous)
                 .fill(backgroundColor)
         )
+        .overlay {
+            if isSelected {
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .stroke(Color.appAccent, lineWidth: 2)
+            }
+        }
+        .contentShape(Rectangle())
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 
     private var backgroundColor: Color {
@@ -513,6 +574,18 @@ private struct UnifiedDiffLineRow: View {
             .green
         case .removed:
             .red
+        }
+    }
+}
+
+private struct OptionalTextSelection: ViewModifier {
+    let isEnabled: Bool
+
+    func body(content: Content) -> some View {
+        if isEnabled {
+            content.textSelection(.enabled)
+        } else {
+            content
         }
     }
 }
