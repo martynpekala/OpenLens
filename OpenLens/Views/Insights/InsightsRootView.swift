@@ -16,7 +16,10 @@ struct InsightsRootView: View {
     let sessionID: String?
 
     @Environment(\.sessionInsightsService) private var sessionInsightsService
+    @Environment(AppRouter.self) private var router
+    @Environment(\.connection) private var connection
     @State private var snapshot: SessionInsightsSnapshot?
+    @State private var period: UsagePeriod = .month
 
     private struct SnapshotRefreshToken: Equatable {
         let sessionID: String?
@@ -62,6 +65,7 @@ struct InsightsRootView: View {
             VStack(alignment: .leading, spacing: InsightsLayout.sectionGap) {
                 SectionLabel(text: "INSIGHTS")
 
+                usageCard
                 overviewCard(snapshot)
                 tokenCard(snapshot)
                 modelsCard(snapshot)
@@ -74,6 +78,73 @@ struct InsightsRootView: View {
         .background(Color.appBackground)
         .navigationTitle("Insights")
         .navigationBarTitleDisplayMode(.inline)
+    }
+
+    private var usageScope: UsageScope {
+        UsageScope(
+            projectID: connection.currentProject?.id, period: period,
+            timeZoneID: TimeZone.current.identifier, serverKey: connection.serverURL?.absoluteString ?? ""
+        )
+    }
+
+    /// Project-wide usage from the server's own aggregate, labelled with its project, period and time zone.
+    private var usageCard: some View {
+        let stats = router.usageStats
+        let scope = usageScope
+        return VStack(alignment: .leading, spacing: 8) {
+            SectionLabel(text: "PROJECT USAGE")
+            SurfaceCard(padding: 18, cornerRadius: InsightsLayout.cardCornerRadius) {
+                VStack(alignment: .leading, spacing: InsightsLayout.groupGap) {
+                    Picker("Period", selection: $period) {
+                        ForEach(UsagePeriod.allCases) { Text($0.label).tag($0) }
+                    }
+                    .pickerStyle(.segmented)
+
+                    switch stats.phase {
+                    case .idle, .loading:
+                        ProgressView().frame(maxWidth: .infinity)
+                    case .unsupported:
+                        Text("This server cannot aggregate usage across sessions. Only the current session is shown below.")
+                            .font(.system(size: 13)).foregroundStyle(Color.appSecondary)
+                    case .failed(let message):
+                        Text("Usage could not be loaded: \(message)")
+                            .font(.system(size: 13)).foregroundStyle(Color.appSecondary)
+                    case .loaded(let data) where stats.scope == scope:
+                        usageContent(data, scope: scope)
+                    case .loaded:
+                        ProgressView().frame(maxWidth: .infinity)
+                    }
+                }
+            }
+        }
+        .task(id: scope) {
+            await router.usageStats.load(scope: scope, client: connection.client)
+        }
+    }
+
+    @ViewBuilder
+    private func usageContent(_ data: OCV2SessionStats, scope: UsageScope) -> some View {
+        let project = connection.currentProject?.displayName ?? "All projects"
+        Text("\(project) · last \(scope.period.label) · \(scope.timeZoneID)")
+            .font(.system(size: 13, weight: .medium)).foregroundStyle(Color.appSecondary)
+        if data.sessions == 0 {
+            Text("No sessions in this period.").font(.system(size: 13)).foregroundStyle(Color.appSecondary)
+        } else {
+            summaryRow(title: "Cost", value: data.cost.map(currencyString) ?? "Unknown", emphasis: true)
+            summaryRow(title: "Tokens", value: numberString(Int(data.tokens.total)), emphasis: false)
+            summaryRow(title: "Sessions", value: "\(numberString(data.sessions)) (+\(numberString(data.subagents)) sub-agents)", emphasis: false)
+            summaryRow(title: "Active days", value: "\(numberString(data.activeDays)) · streak \(numberString(data.streak))", emphasis: false)
+            SurfaceDivider()
+            ForEach(data.models) { model in
+                summaryRow(
+                    title: "\(model.model.id)",
+                    value: "\(model.cost.map(currencyString) ?? "cost unknown") · \(numberString(Int(model.tokens.total))) tok",
+                    emphasis: false
+                )
+            }
+        }
+        Text("Server-side accounting of local sessions, not a provider invoice. Sub-agents are counted once, inside the totals.")
+            .font(.system(size: 11)).foregroundStyle(Color.appSecondary)
     }
 
     private func overviewCard(_ snapshot: SessionInsightsSnapshot) -> some View {

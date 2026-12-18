@@ -12,6 +12,7 @@ final class AppRouter {
     let reviewComments = ReviewCommentsStore()
     let workspaceFiles = WorkspaceFileTree()
     let serverHealth = ServerHealthService()
+    let usageStats = UsageStatsService()
     /// The group selected in wide Settings. Setting it opens that group directly.
     var settingsCategory: SettingsCategory = .preferences
 
