@@ -61,6 +61,12 @@ enum ScreenshotFixtures {
         guard let transcript = try? activeContextProjection() else { return }
         chat.providers = providersResult.providers
         chat.replaceTranscript(transcript)
+        if ProcessInfo.processInfo.arguments.contains("SCREENSHOT_CHAT_TODOS") {
+            chat.todos = [
+                OCTodo(id: "t1", content: "Split path and folder", status: "completed"),
+                OCTodo(id: "t2", content: "Update the tests", status: "in_progress"),
+            ]
+        }
     }
 
     static var opensActiveContext: Bool {

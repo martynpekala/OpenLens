@@ -614,15 +614,35 @@ struct ChatView: View {
     }
 
     private var modelSelectionRow: some View {
-        HStack(alignment: VerticalAlignment(ModelControlAlignment.self), spacing: 8) {
-            modelSelectorButton
-
-            Spacer()
-            VStack(alignment: .trailing, spacing: 8) {
+        // One line when the model, tasks and controls fit; otherwise the tasks chip
+        // moves to its own line above the controls so nothing is cut off.
+        ViewThatFits(in: .horizontal) {
+            HStack(alignment: VerticalAlignment(ModelControlAlignment.self), spacing: 8) {
+                modelSelectorButton
+                Spacer(minLength: 8)
                 if !chatClient.todos.isEmpty {
                     todoChip
                 }
-                HStack(alignment: .center, spacing: 6) {
+                modelRowTrailingControls
+            }
+            HStack(alignment: VerticalAlignment(ModelControlAlignment.self), spacing: 8) {
+                modelSelectorButton
+                Spacer(minLength: 8)
+                VStack(alignment: .trailing, spacing: 8) {
+                    if !chatClient.todos.isEmpty {
+                        todoChip
+                    }
+                    modelRowTrailingControls
+                }
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.top, 8)
+        .padding(.bottom, 2)
+    }
+
+    private var modelRowTrailingControls: some View {
+        HStack(alignment: .center, spacing: 6) {
                 if backgroundJobsCount > 0 {
                     backgroundJobsChip
                 }
@@ -662,11 +682,6 @@ struct ChatView: View {
                     .accessibilityIdentifier("inspect-active-context")
                 }
                 }
-            }
-        }
-        .padding(.horizontal, 16)
-        .padding(.top, 8)
-        .padding(.bottom, 2)
     }
 
     /// Changes when a step ends, the model changes or the sheet opens; not
