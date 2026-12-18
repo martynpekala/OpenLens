@@ -17,7 +17,7 @@ enum SettingsCategory: String, CaseIterable, Identifiable {
         case .appearance: AppText.appearance
         case .about: AppText.settingsAboutSupport
         case .developer: AppText.developer
-        case .connection: AppText.disconnect
+        case .connection: "Connection"
         }
     }
 
@@ -189,6 +189,10 @@ struct SettingsView: View {
             }
             #endif
 
+            if shows(.connection) {
+                ServerHealthSection()
+            }
+
             if showsDisconnectToolbarButton, shows(.connection) {
                 Section {
                     Button(role: .destructive) {
@@ -302,5 +306,97 @@ struct SettingsView: View {
             return version
         }
         return "Version \(version) (\(build))"
+    }
+}
+
+
+/// Connection state, version, last contact, response time and feature support for the connected server.
+/// Everything shown comes from read-only requests; nothing about credentials is shown.
+struct ServerHealthSection: View {
+    @Environment(\.connection) private var connection
+    @Environment(AppRouter.self) private var router
+
+    private var health: ServerHealthService { router.serverHealth }
+
+    private var serverKey: String? { connection.serverURL?.absoluteString }
+
+    var body: some View {
+        Section {
+            switch connection.state {
+            case .disconnected:
+                row("Connection", "Not connected", tone: .secondary)
+            case .connecting:
+                row("Connection", "Connecting…", tone: .secondary)
+            case .error(let message):
+                row("Connection", message, tone: .red)
+            case .connected, .reconnecting:
+                content
+            }
+            Button {
+                Task { await refresh() }
+            } label: {
+                HStack {
+                    Label("Check Again", systemImage: "arrow.clockwise")
+                    if health.isRefreshing { Spacer(); ProgressView() }
+                }
+            }
+            .disabled(health.isRefreshing || serverKey == nil)
+        } header: {
+            Text("Server Health")
+        } footer: {
+            Text("Checked with read-only requests. Features the server does not report show as unknown.")
+        }
+        .task(id: serverKey) {
+            health.reset()
+            await refresh()
+        }
+    }
+
+    @ViewBuilder
+    private var content: some View {
+        if connection.state == .reconnecting {
+            row("Connection", "Reconnecting…", tone: .orange)
+        }
+        if let report = health.report(for: serverKey) {
+            switch report.reachability {
+            case .reachable:
+                row("Connection", "Reachable", tone: .green)
+            case .authorizationProblem:
+                row("Connection", "Server refused the sign-in", tone: .red)
+            case .unreachable(let message):
+                row("Connection", "No answer: \(message)", tone: .red)
+            case .failed(let message):
+                row("Connection", "Unexpected answer: \(message)", tone: .orange)
+            }
+            if let version = report.serverVersion { row("Server version", version) }
+            if let protocolVersion = report.protocolVersion { row("Protocol", protocolVersion.uppercased()) }
+            if let latency = report.latency {
+                row("Response time", "\(Int(latency.components.seconds * 1000 + latency.components.attoseconds / 1_000_000_000_000_000)) ms")
+            }
+            row("Checked", report.checkedAt.formatted(date: .omitted, time: .standard))
+            ForEach(report.features) { feature in
+                switch feature.support {
+                case .supported: row(feature.name, "Supported", tone: .green)
+                case .unsupported: row(feature.name, "Not offered by this protocol", tone: .secondary)
+                case .unknown: row(feature.name, "Unknown", tone: .secondary)
+                }
+            }
+        } else {
+            row("Connection", health.isRefreshing ? "Checking…" : "Not checked yet", tone: .secondary)
+        }
+        if let last = connection.lastContactAt {
+            row("Last contact", last.formatted(.relative(presentation: .named)))
+        }
+    }
+
+    private func row(_ title: String, _ value: String, tone: Color = .primary) -> some View {
+        LabeledContent(title) {
+            Text(value).foregroundStyle(tone).multilineTextAlignment(.trailing)
+        }
+    }
+
+    private func refresh() async {
+        guard let key = serverKey else { return }
+        await health.refresh(serverKey: key, client: connection.client)
     }
 }
