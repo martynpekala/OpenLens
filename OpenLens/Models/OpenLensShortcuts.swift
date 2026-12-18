@@ -16,6 +16,21 @@ struct OpenLensShortcuts: AppShortcutsProvider {
             shortTitle: "New Session",
             systemImageName: "plus.bubble"
         )
+        AppShortcut(
+            intent: RunningTasksIntent(),
+            phrases: [
+                "What is running in \(.applicationName)",
+                "Check \(.applicationName) activity"
+            ],
+            shortTitle: "Check Activity",
+            systemImageName: "square.stack.3d.up"
+        )
+        AppShortcut(
+            intent: OpenProjectIntent(),
+            phrases: ["Open a project in \(.applicationName)"],
+            shortTitle: "Open Project",
+            systemImageName: "folder"
+        )
     }
 }
 

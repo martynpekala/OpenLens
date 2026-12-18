@@ -93,6 +93,7 @@ struct ConnectedRootView: View {
             await recoverSessionStateWhileLoading()
         }
         .background { SummaryActivityDriver() }
+        .background { PendingProjectOpenDriver() }
     }
 
     private func tabLabel(for tab: AppTab, selectedTab: AppTab) -> some View {
@@ -626,6 +627,7 @@ private struct SummaryActivityDriver: View {
     @Environment(\.inboxService) private var inboxService
     @Environment(\.connection) private var connection
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.savedConnections) private var savedConnections
     @AppStorage(AppPreferenceKeys.summaryLiveActivityEnabled) private var enabled = false
     @State private var controller = SummaryLiveActivityController()
     @State private var waiting = 0
@@ -658,6 +660,11 @@ private struct SummaryActivityDriver: View {
             .frame(width: 0, height: 0)
             .task(id: key) {
                 let current = key
+                // Counts for Shortcuts are kept whether or not the Live Activity is on.
+                IntentStore.saveSnapshot(IntentSnapshot(
+                    working: current.working, waiting: current.waiting, updatedAt: Date(),
+                    serverName: savedConnections.activeConnection?.displayName
+                ))
                 guard current.enabled else { await controller.end(); return }
                 if !current.connected {
                     await controller.end()
@@ -676,5 +683,42 @@ private struct SummaryActivityDriver: View {
                     try? await Task.sleep(for: .seconds(30))
                 }
             }
+    }
+}
+
+
+/// Applies an "Open Project" request from Shortcuts. A project on another saved server needs that server
+/// first: the app switches to it (the connection flow then reconnects) and applies the project afterwards.
+private struct PendingProjectOpenDriver: View {
+    @Environment(\.connection) private var connection
+    @Environment(\.savedConnections) private var savedConnections
+    @Environment(\.scenePhase) private var scenePhase
+    @Environment(AppRouter.self) private var router
+    @State private var waitingForServer: PendingProjectOpen?
+
+    var body: some View {
+        Color.clear.frame(width: 0, height: 0)
+            .task(id: scenePhase) {
+                guard scenePhase == .active else { return }
+                if let pending = IntentStore.takePending() { await apply(pending) }
+            }
+            .task(id: connection.isConnected) {
+                guard connection.isConnected, let pending = waitingForServer else { return }
+                waitingForServer = nil
+                await apply(pending)
+            }
+    }
+
+    private func apply(_ pending: PendingProjectOpen) async {
+        guard savedConnections.connections.contains(where: { $0.id == pending.connectionID }) else { return }
+        if savedConnections.activeConnection?.id == pending.connectionID, connection.isConnected {
+            await connection.setProjectContext(directory: pending.directory)
+            router.selectedTab = .chat
+        } else {
+            // Different server: connect to it first, keep the request for after the connection is up.
+            savedConnections.prepareSwitch(to: pending.connectionID)
+            waitingForServer = pending
+            connection.disconnect()
+        }
     }
 }
