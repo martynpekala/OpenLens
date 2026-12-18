@@ -548,7 +548,7 @@ struct ChatView: View {
             },
             onClearQuickModel: { action in handleQuickModelClear(action) }
         )
-        .presentationDetents([.medium])
+        .presentationDetents([.medium, .large])
     }
 
     private func handleModelPickerSelection(_ model: ChatClient.SelectableModel) {
