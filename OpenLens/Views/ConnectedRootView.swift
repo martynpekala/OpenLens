@@ -183,6 +183,32 @@ private struct ConnectedSidebarLayout: View {
 
     @Environment(AppRouter.self) private var router
     @State private var isSidebarCollapsed = false
+    /// Width saved per tab, as JSON in `[tab.rawValue: points]`.
+    @AppStorage("connectedSidebarWidths") private var storedWidths = ""
+    @State private var containerWidth: CGFloat = 0
+    @State private var dragStartWidth: CGFloat?
+    @State private var dragWidth: CGFloat?
+
+    private var savedWidths: [String: Double] {
+        get { (try? JSONDecoder().decode([String: Double].self, from: Data(storedWidths.utf8))) ?? [:] }
+    }
+
+    private func saveWidth(_ width: CGFloat?, for tab: AppTab) {
+        var widths = savedWidths
+        widths[tab.rawValue] = width.map(Double.init)
+        storedWidths = (try? String(data: JSONEncoder().encode(widths), encoding: .utf8)) ?? ""
+    }
+
+    private var sidebarWidth: CGFloat {
+        SidebarWidth.clamped(
+            dragWidth ?? savedWidths[router.selectedTab.rawValue].map { CGFloat($0) } ?? SidebarWidth.defaultWidth,
+            containerWidth: containerWidth
+        )
+    }
+
+    private func setWidth(_ width: CGFloat) {
+        saveWidth(SidebarWidth.clamped(width, containerWidth: containerWidth), for: router.selectedTab)
+    }
 
     private var showsSidebar: Bool {
         shouldShowConnectedRootSidebar(isCollapsed: isSidebarCollapsed)
@@ -192,13 +218,10 @@ private struct ConnectedSidebarLayout: View {
         HStack(spacing: 0) {
             if showsSidebar {
                 sidebar
-                    .frame(width: 320)
+                    .frame(width: sidebarWidth)
                     .transition(.move(edge: .leading))
 
-                Rectangle()
-                    .fill(Color.appSeparator)
-                    .frame(width: 1)
-                    .ignoresSafeArea()
+                sidebarResizeHandle
             }
 
             detail
@@ -208,6 +231,43 @@ private struct ConnectedSidebarLayout: View {
             Color.appBackground
                 .ignoresSafeArea()
         }
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { containerWidth = $0 }
+    }
+
+    /// The divider doubles as the drag handle. Buttons in its menu and VoiceOver actions do the same without dragging.
+    private var sidebarResizeHandle: some View {
+        Rectangle()
+            .fill(Color.appSeparator)
+            .frame(width: 1)
+            .padding(.horizontal, 6)
+            .contentShape(Rectangle())
+            .ignoresSafeArea()
+            .gesture(
+                DragGesture(minimumDistance: 2, coordinateSpace: .global)
+                    .onChanged { value in
+                        let start = dragStartWidth ?? sidebarWidth
+                        dragStartWidth = start
+                        dragWidth = SidebarWidth.clamped(start + value.translation.width, containerWidth: containerWidth)
+                    }
+                    .onEnded { _ in
+                        if let dragWidth { setWidth(dragWidth) }
+                        dragWidth = nil
+                        dragStartWidth = nil
+                    }
+            )
+            .contextMenu {
+                Button("Narrow", systemImage: "arrow.left.to.line") { setWidth(SidebarWidth.narrow) }
+                Button("Default", systemImage: "sidebar.leading") { setWidth(SidebarWidth.defaultWidth) }
+                Button("Wide", systemImage: "arrow.right.to.line") { setWidth(SidebarWidth.wide) }
+                Button("Reset Width", systemImage: "arrow.counterclockwise") { saveWidth(nil, for: router.selectedTab) }
+            }
+            .accessibilityElement()
+            .accessibilityLabel("Sidebar width")
+            .accessibilityValue("\(Int(sidebarWidth)) points")
+            .accessibilityAdjustableAction { direction in
+                let step: CGFloat = 40
+                setWidth(sidebarWidth + (direction == .increment ? step : -step))
+            }
     }
 
     private var sidebar: some View {
@@ -484,5 +544,25 @@ private struct ChatDetailPlaceholderView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Color.appBackground)
         .navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+
+/// Allowed sidebar widths. Both columns keep a usable minimum however the window is resized.
+enum SidebarWidth {
+    static let minimum: CGFloat = 260
+    static let maximum: CGFloat = 480
+    static let narrow: CGFloat = 260
+    static let defaultWidth: CGFloat = 320
+    static let wide: CGFloat = 400
+    /// The detail column never gets narrower than this.
+    static let minimumDetail: CGFloat = 420
+
+    static func clamped(_ width: CGFloat, containerWidth: CGFloat) -> CGFloat {
+        var upper = maximum
+        if containerWidth > 0 {
+            upper = min(upper, max(containerWidth - minimumDetail, minimum))
+        }
+        return min(max(width, minimum), upper)
     }
 }
