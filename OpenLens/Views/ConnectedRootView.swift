@@ -182,7 +182,8 @@ private struct ConnectedSidebarLayout: View {
     let initialSessions: SessionsListView.InitialState
 
     @Environment(AppRouter.self) private var router
-    @State private var isSidebarCollapsed = false
+    @State private var isSidebarCollapsed = ScreenshotFixtures.isEnabled
+        && ProcessInfo.processInfo.arguments.contains("SCREENSHOT_SIDEBAR_COLLAPSED")
     /// Width saved per tab, as JSON in `[tab.rawValue: points]`.
     @AppStorage("connectedSidebarWidths") private var storedWidths = ""
     @State private var containerWidth: CGFloat = 0

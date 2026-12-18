@@ -126,6 +126,7 @@ struct FileDiffDetailView: View {
         case changed = "Changed"
         case before = "Before"
         case after = "After"
+        case sideBySide = "Side by Side"
 
         var id: String { rawValue }
     }
@@ -144,6 +145,10 @@ struct FileDiffDetailView: View {
     @State private var displayMode: DisplayMode
     @State private var scrollPosition = ScrollPosition()
     @State private var hasRestoredScroll = false
+    @State private var contentWidth: CGFloat = 0
+
+    /// Both versions next to each other need room for two code columns.
+    static let sideBySideMinimumWidth: CGFloat = 640
 
     init(
         file: ReviewFileChange,
@@ -157,7 +162,10 @@ struct FileDiffDetailView: View {
         self.isEmbedded = isEmbedded
         self.initialScrollOffset = initialScrollOffset
         self.onScrollOffsetChange = onScrollOffsetChange
-        _displayMode = State(initialValue: Self.preferredDisplayMode(for: file))
+        let screenshotSideBySide = ScreenshotFixtures.isEnabled
+            && ProcessInfo.processInfo.arguments.contains("SCREENSHOT_REVIEW_SIDE_BY_SIDE")
+            && file.supportsSideBySide
+        _displayMode = State(initialValue: screenshotSideBySide ? .sideBySide : Self.preferredDisplayMode(for: file))
     }
 
     var body: some View {
@@ -186,7 +194,7 @@ struct FileDiffDetailView: View {
 
                 if file.hasReadableDiff {
                     if hasModePicker {
-                        Picker("View", selection: $displayMode) {
+                        Picker("View", selection: Binding(get: { effectiveMode }, set: { displayMode = $0 })) {
                             ForEach(availableModes) { mode in
                                 Text(mode.rawValue).tag(mode)
                             }
@@ -223,6 +231,7 @@ struct FileDiffDetailView: View {
             }
         }
         .onChange(of: file) { _, _ in selection = nil }
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { contentWidth = $0 }
         .scrollPosition($scrollPosition)
         .onScrollGeometryChange(for: CGFloat.self) { $0.contentOffset.y } action: { _, offset in
             if hasRestoredScroll { onScrollOffsetChange?(offset) }
@@ -238,7 +247,7 @@ struct FileDiffDetailView: View {
         }
         .background(Color.appBackground)
         .onChange(of: file) { oldFile, newFile in
-            let modes = Self.availableModes(for: newFile)
+            let modes = Self.availableModes(for: newFile, width: Self.sideBySideMinimumWidth)
             if !modes.contains(displayMode) || (!oldFile.hasReadableDiff && newFile.hasReadableDiff) {
                 displayMode = Self.preferredDisplayMode(for: newFile)
             }
@@ -264,7 +273,9 @@ struct FileDiffDetailView: View {
 
     @ViewBuilder
     private var content: some View {
-        switch displayMode {
+        switch effectiveMode {
+        case .sideBySide:
+            SideBySideDiffView(file: file)
         case .changed:
             UnifiedDiffView(
                 file: file,
@@ -282,10 +293,17 @@ struct FileDiffDetailView: View {
     }
 
     private var availableModes: [DisplayMode] {
-        Self.availableModes(for: file)
+        Self.availableModes(for: file, width: contentWidth)
     }
 
-    static func availableModes(for file: ReviewFileChange) -> [DisplayMode] {
+    /// The mode shown. A side-by-side choice quietly falls back to the single diff while the view is too narrow
+    /// and returns when it widens again.
+    private var effectiveMode: DisplayMode {
+        availableModes.contains(displayMode) ? displayMode : .changed
+    }
+
+    /// `width` is nil when the width is not known yet; side by side then stays hidden.
+    static func availableModes(for file: ReviewFileChange, width: CGFloat? = nil) -> [DisplayMode] {
         DisplayMode.allCases.filter { mode in
             switch mode {
             case .changed:
@@ -294,6 +312,8 @@ struct FileDiffDetailView: View {
                 return file.beforeText != nil
             case .after:
                 return file.afterText != nil
+            case .sideBySide:
+                return file.supportsSideBySide && (width ?? 0) >= sideBySideMinimumWidth
             }
         }
     }
@@ -879,5 +899,175 @@ nonisolated enum UnifiedDiffBuilder {
         let newCount = max(newNumbers.count, 1)
 
         return "@@ -\(oldStart),\(oldCount) +\(newStart),\(newCount) @@"
+    }
+}
+
+
+// MARK: - Side by side
+
+/// One row of the side-by-side view. A hunk header row has neither line.
+nonisolated struct SideBySideRow: Identifiable {
+    let id: String
+    var header: String?
+    var left: UnifiedDiffLine?
+    var right: UnifiedDiffLine?
+}
+
+nonisolated enum SideBySideBuilder {
+    /// Context lines sit on both sides. A run of removed lines followed by added lines is paired row by row,
+    /// so replaced lines face each other; whatever is left over faces an empty cell. Inserting or removing
+    /// many lines therefore never shifts the matching code out of line.
+    static func rows(from hunks: [UnifiedDiffHunk]) -> [SideBySideRow] {
+        var rows: [SideBySideRow] = []
+        for hunk in hunks {
+            rows.append(SideBySideRow(id: "\(hunk.id)-header", header: hunk.header))
+            var removed: [UnifiedDiffLine] = []
+            var added: [UnifiedDiffLine] = []
+
+            func flush() {
+                for index in 0..<max(removed.count, added.count) {
+                    let left = index < removed.count ? removed[index] : nil
+                    let right = index < added.count ? added[index] : nil
+                    rows.append(SideBySideRow(id: "\(left?.id ?? "-")|\(right?.id ?? "-")", left: left, right: right))
+                }
+                removed = []
+                added = []
+            }
+
+            for line in hunk.lines {
+                switch line.kind {
+                case .removed:
+                    // Removed lines after added ones start a new block.
+                    if !added.isEmpty { flush() }
+                    removed.append(line)
+                case .added:
+                    added.append(line)
+                case .context:
+                    flush()
+                    rows.append(SideBySideRow(id: "ctx-\(line.id)", left: line, right: line))
+                }
+            }
+            flush()
+        }
+        return rows
+    }
+}
+
+extension ReviewFileChange {
+    /// Both versions are known and small enough to lay out as two columns.
+    var supportsSideBySide: Bool {
+        guard let beforeText, let afterText else { return false }
+        return beforeText.utf8.count <= 400_000 && afterText.utf8.count <= 400_000
+    }
+}
+
+private struct SideBySideDiffView: View {
+    let file: ReviewFileChange
+    @State private var rows: [SideBySideRow]?
+    @State private var codeColumns = 0
+
+    var body: some View {
+        Group {
+            if let rows {
+                if rows.isEmpty {
+                    SurfaceCard {
+                        Text("No line-level diff available for this file.")
+                            .font(.system(size: 14))
+                            .foregroundStyle(Color.appSecondary)
+                    }
+                } else {
+                    listing(rows)
+                }
+            } else {
+                ProgressView().frame(maxWidth: .infinity, minHeight: 120)
+            }
+        }
+        .task(id: file) {
+            let file = file
+            let built = await Task.detached(priority: .userInitiated) { () -> ([SideBySideRow], Int) in
+                let hunks = UnifiedDiffBuilder.makeHunks(file: file)
+                return (SideBySideBuilder.rows(from: hunks), hunks.map(\.maxLineLength).max() ?? 0)
+            }.value
+            rows = built.0
+            codeColumns = built.1
+        }
+    }
+
+    private func listing(_ rows: [SideBySideRow]) -> some View {
+        let cellWidth = 38 + 12 + CodeFont.width(forColumns: codeColumns) + 20
+        return SurfaceCard(padding: 0) {
+            VStack(alignment: .leading, spacing: 0) {
+                // One horizontal scroll for both columns and one vertical scroll (the page's), so they never drift apart.
+                ScrollView(.horizontal, showsIndicators: false) {
+                    LazyVStack(alignment: .leading, spacing: 2) {
+                        HStack(spacing: 6) {
+                            Text("Before").frame(minWidth: cellWidth, maxWidth: .infinity, alignment: .leading)
+                            Text("After").frame(minWidth: cellWidth, maxWidth: .infinity, alignment: .leading)
+                        }
+                        .font(.system(size: 13, weight: .semibold, design: .rounded))
+                        .foregroundStyle(Color.appPrimary)
+                        .padding(.horizontal, 6)
+                        .padding(.bottom, 6)
+                        ForEach(rows) { row in
+                            if let header = row.header {
+                                Text(header)
+                                    .font(.system(size: 12, weight: .semibold, design: .monospaced))
+                                    .foregroundStyle(Color.appSecondary)
+                                    .padding(.vertical, 8)
+                                    .padding(.horizontal, 10)
+                            } else {
+                                HStack(spacing: 6) {
+                                    cell(row.left, side: .old, width: cellWidth)
+                                    cell(row.right, side: .new, width: cellWidth)
+                                }
+                            }
+                        }
+                    }
+                    .padding(10)
+                    .frame(minWidth: 0, alignment: .leading)
+                }
+            }
+        }
+        .accessibilityLabel("Side by side comparison")
+    }
+
+    private enum Side { case old, new }
+
+    @ViewBuilder
+    private func cell(_ line: UnifiedDiffLine?, side: Side, width: CGFloat) -> some View {
+        HStack(alignment: .top, spacing: 8) {
+            Text((side == .old ? line?.oldLineNumber : line?.newLineNumber).map(String.init) ?? "")
+                .font(.system(size: 11, design: .monospaced))
+                .foregroundStyle(Color.appSecondary)
+                .frame(width: 38, alignment: .trailing)
+            Text(line.map { $0.text.isEmpty ? " " : $0.text } ?? " ")
+                .font(.system(size: CodeFont.size, design: .monospaced))
+                .foregroundStyle(Color.appPrimary)
+                .lineLimit(1)
+                .fixedSize(horizontal: true, vertical: false)
+            Spacer(minLength: 0)
+        }
+        .padding(.vertical, 3)
+        .padding(.horizontal, 6)
+        .frame(minWidth: width, maxWidth: .infinity, alignment: .leading)
+        .background(background(for: line), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(accessibilityText(line, side: side))
+    }
+
+    private func background(for line: UnifiedDiffLine?) -> Color {
+        switch line?.kind {
+        case .removed: Color.red.opacity(0.12)
+        case .added: Color.green.opacity(0.12)
+        case .context: Color.clear
+        case nil: Color.appSeparator.opacity(0.18)
+        }
+    }
+
+    private func accessibilityText(_ line: UnifiedDiffLine?, side: Side) -> String {
+        guard let line else { return side == .old ? "No line before" : "No line after" }
+        let number = (side == .old ? line.oldLineNumber : line.newLineNumber).map { "line \($0), " } ?? ""
+        let kind = line.kind == .removed ? "removed, " : line.kind == .added ? "added, " : ""
+        return "\(side == .old ? "Before" : "After"), \(number)\(kind)\(line.text)"
     }
 }
