@@ -204,6 +204,8 @@ final class BackgroundJobsService {
             cancelError = error
         }
         await refresh(sessionID: sessionID)
+        // The server-wide list (Activity) must reflect the stop too.
+        await refreshRunningSessions()
 
         let status = job(jobID, in: sessionID)?.status
         switch (status, cancelError) {

@@ -406,3 +406,32 @@ struct InboxOwnerLineTests {
         #expect(InboxRootView.ownerLine(for: nil) == nil)
     }
 }
+
+@MainActor
+struct ActivityStopTests {
+    @Test func confirmationNamesTheJobAndItsSession() throws {
+        let job = try JSONDecoder().decode(OCV2Job.self, from: Data(JobFixture.shell(id: "j", status: "running").utf8))
+        #expect(ActivityJobDetailView.confirmationMessage(job: job, ownerTitle: "Ship it")
+            == "npm test in \u{201C}Ship it\u{201D}. Other jobs keep running.")
+        #expect(ActivityJobDetailView.confirmationMessage(job: job, ownerTitle: nil) == "npm test. Other jobs keep running.")
+    }
+
+    @Test func stoppingOneJobLeavesTheOthersRunning() async throws {
+        let transport = JobsTransport()
+        await transport.setJobs([
+            JobFixture.shell(id: "job_1", status: "running"),
+            JobFixture.shell(id: "job_2", status: "running"),
+        ])
+        let api = OpenCodeClient(baseURL: URL(string: "https://example.com")!, transport: transport)
+        let connection = ConnectionManager(testClient: api, capabilities: try await api.probeCapabilities())
+        let jobs = BackgroundJobsService(connection: connection)
+        await jobs.refreshRunningSessions()
+
+        await jobs.cancel(jobID: "job_1", sessionID: "ses_parent")
+
+        let cancels = await transport.requests().filter { $0.method == "POST" }
+        #expect(cancels.count == 1)
+        #expect(cancels.first?.path.contains("job_1") == true)
+        #expect(jobs.cancelOutcome(for: "job_2") == nil)
+    }
+}
