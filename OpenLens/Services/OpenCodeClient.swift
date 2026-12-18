@@ -343,6 +343,31 @@ actor OpenCodeClient {
         }
     }
 
+    // MARK: - Usage Statistics
+
+    /// The server's aggregate of local session activity for a period and project (`tools=none`).
+    /// nil when the server has no such endpoint; a transport or auth error is thrown instead.
+    func sessionStats(from: Date, to: Date, projectID: String?, timeZoneID: String) async throws -> OCV2SessionStats? {
+        guard usesV2 else { return nil }
+        let formatter = ISO8601DateFormatter()
+        var items = [
+            URLQueryItem(name: "from", value: formatter.string(from: from)),
+            URLQueryItem(name: "to", value: formatter.string(from: to)),
+            URLQueryItem(name: "timezone", value: timeZoneID),
+            URLQueryItem(name: "tools", value: "none"),
+        ]
+        if let projectID { items.append(URLQueryItem(name: "project", value: projectID)) }
+        do {
+            let response: OCV2Envelope<OCV2SessionStats> = try await getV2(
+                "/api/experimental/session/stats", queryItems: items, includesLocation: false
+            )
+            return response.data
+        } catch {
+            if case OpenCodeError.httpError(let status) = error, [404, 405, 501].contains(status) { return nil }
+            throw error
+        }
+    }
+
     // MARK: - Background Jobs
 
     /// Background jobs, optionally for one session and its descendants. Returns

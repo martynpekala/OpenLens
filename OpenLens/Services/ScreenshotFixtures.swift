@@ -79,6 +79,24 @@ enum ScreenshotFixtures {
         return store
     }
 
+    static func usageStats(period: UsagePeriod, now: Date, calendar: Calendar) -> OCV2SessionStats {
+        let w = period.window(now: now, calendar: calendar)
+        let day = DateFormatter(); day.dateFormat = "yyyy-MM-dd"; day.calendar = calendar; day.timeZone = calendar.timeZone
+        let activity = (0..<period.days).map { i in
+            OCV2SessionStats.Activity(date: day.string(from: calendar.date(byAdding: .day, value: i, to: w.from) ?? w.from), steps: (i * 7) % 5 == 0 ? 0 : 12 + (i * 5) % 31)
+        }
+        func tokens(_ k: Double) -> OCV2SessionStats.Tokens { .init(input: 410_000 * k, output: 96_000 * k, reasoning: 31_000 * k, cache: .init(read: 2_300_000 * k, write: 180_000 * k)) }
+        return OCV2SessionStats(
+            range: .init(from: w.from.timeIntervalSince1970 * 1000, to: w.to.timeIntervalSince1970 * 1000),
+            sessions: 23, subagents: 9, prompts: 112, steps: 640, tokens: tokens(1), cost: 18.42,
+            activeDays: activity.filter { $0.steps > 0 }.count, streak: 4, activity: activity,
+            models: [
+                .init(model: .init(id: "claude-sonnet-5-5", providerID: "anthropic", variant: nil), steps: 410, tokens: tokens(0.7), cost: 12.9),
+                .init(model: .init(id: "gpt-5", providerID: "openai", variant: nil), steps: 230, tokens: tokens(0.3), cost: nil),
+            ]
+        )
+    }
+
     static var opensServerEditor: Bool {
         isEnabled && ProcessInfo.processInfo.arguments.contains("SCREENSHOT_SERVER_EDIT")
     }
