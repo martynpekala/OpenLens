@@ -65,6 +65,9 @@ struct ReviewRootView: View {
     @State private var didRestoreFile = false
     @State private var askDraft: AskAboutChangesSheet.Draft?
     @State private var isCommentsPresented = false
+    /// Wide layout: the left pane shows the conversation instead of the files. The file list stays mounted so its position survives.
+    @State private var showsChatPreview = ScreenshotFixtures.showsReviewChatPreview
+    @State private var isChatPreviewSheetPresented = false
     @State private var availableSessions: [OCSession] = []
     @State private var nextSessionsCursor: String?
     @State private var sessionsPagingState: ReviewSessionPickerList.PagingState = .idle
@@ -211,8 +214,27 @@ struct ReviewRootView: View {
                 InboxRootView(chatClient: chatClient)
             }
         }
+        .sheet(isPresented: $isChatPreviewSheetPresented) {
+            if let session = selectedReviewSession {
+                NavigationStack {
+                    ReviewChatPreview(session: session) {
+                        isChatPreviewSheetPresented = false
+                        openChatPreviewSession(session)
+                    }
+                    .navigationTitle("Conversation")
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar {
+                        ToolbarItem(placement: .cancellationAction) {
+                            Button(AppText.done) { isChatPreviewSheetPresented = false }
+                        }
+                    }
+                }
+                .presentationDetents([.medium, .large])
+            }
+        }
         .toolbar {
             sessionPickerToolbarItem
+            chatPreviewToolbarItem
             commentsToolbarItem
             inboxToolbarItem
         }
@@ -324,8 +346,17 @@ struct ReviewRootView: View {
 
     private var splitReview: some View {
         HStack(spacing: 0) {
-            reviewForm
-                .frame(width: 340)
+            ZStack {
+                reviewForm
+                    .opacity(showsChatPreview ? 0 : 1)
+                    .allowsHitTesting(!showsChatPreview)
+                    .accessibilityHidden(showsChatPreview)
+                if showsChatPreview, let session = selectedReviewSession {
+                    ReviewChatPreview(session: session) { openChatPreviewSession(session) }
+                        .background(Color.appBackground)
+                }
+            }
+            .frame(width: 340)
 
             Divider()
 
@@ -416,6 +447,33 @@ struct ReviewRootView: View {
 
     private func reviewCommentsKey(for session: OCSession) -> ReviewCommentsStore.Key {
         ReviewCommentsStore.Key(connectionID: savedConnections.activeConnectionID, sessionID: session.id)
+    }
+
+    @ToolbarContentBuilder
+    private var chatPreviewToolbarItem: some ToolbarContent {
+        if selectedReviewSession != nil {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button {
+                    if usesSplitLayout {
+                        showsChatPreview.toggle()
+                    } else {
+                        isChatPreviewSheetPresented = true
+                    }
+                } label: {
+                    Label(
+                        usesSplitLayout && showsChatPreview ? "Show Files" : "Conversation",
+                        systemImage: usesSplitLayout && showsChatPreview ? "doc.text" : "bubble.left.and.text.bubble.right"
+                    )
+                }
+            }
+        }
+    }
+
+    /// Opening the conversation in Chat is the only step that changes the active chat.
+    private func openChatPreviewSession(_ session: OCSession) {
+        showsChatPreview = false
+        selectedFile = nil
+        router.selectChatSession(session)
     }
 
     @ToolbarContentBuilder
