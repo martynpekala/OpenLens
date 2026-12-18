@@ -493,7 +493,13 @@ private actor CompactionTransport: OpenCodeTransport {
         case "/api/session/ses_1/inbox":
             if failsInbox { throw URLError(.networkConnectionLost) }
             body = #"{"data":\#(inbox)}"#
-        case "/api/session/ses_1/message": body = #"{"data":\#(history),"cursor":{"next":null}}"#
+        case "/api/session/ses_1/message":
+            let query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems
+            let newestFirst = query?.contains { $0.name == "order" && $0.value == "desc" } == true
+            let records = try JSONSerialization.jsonObject(with: Data(history.utf8)) as! [[String: Any]]
+            let page = newestFirst ? Array(records.reversed()) : records
+            let data = String(decoding: try JSONSerialization.data(withJSONObject: page), as: UTF8.self)
+            body = #"{"data":\#(data),"cursor":{"next":null}}"#
         case "/api/session/ses_1/context": body = #"{"data":\#(history)}"#
         case "/api/session/ses_1/permission", "/api/session/ses_1/form",
              "/api/session/ses_2/inbox", "/api/session/ses_2/permission", "/api/session/ses_2/form":

@@ -330,3 +330,15 @@ Verification: Swift Testing in `OneTapFormAnswerTests` (one-tap rules, custom an
 - Not done: the "Faster" variant grouping and the promotion price from the 2026-12-11 note.
 
 Verification: Swift Testing in `ChatModelCatalogTests` (type decoding, filtering, unknown types, hidden selection, debounced reload, in-flight reload, loading state) and the full suite via `./scripts/test-ios.sh`.
+
+## v2.4-features/13: Show real context occupancy (ring and limit only)
+
+Commits: see the PR for branch `context-ring-server-limit`.
+
+- The chat's context ring and the Active Context sheet read the server's own measurement (`GET /api/experimental/session/{id}/context/usage`): `window.measured` against `window.limit`, not the model catalog's context size. OpenCode 2.6 caps Claude models above 432k and compacts near 367k, so the catalog size was wrong.
+- The ring shows a tick where the server compacts automatically; the sheet says the figure is measured against the server's limit and how many tokens remain before compaction.
+- Older servers (such as 2.4.6) or a missing/failed endpoint fall back to the previous labelled estimate (last response over the catalog size). The unsupported answer is remembered per connection.
+- Reloads when a step ends, the model changes, the sheet opens, and after undo. Not polled while streaming. A response older than the one shown (`throughSeq`) is ignored.
+- Not done: the "What's using the context" bucket breakdown, cache hit/miss text, compaction count, and the Live Activity percentage. The ticket stays open for those. The "Occupancy unknown" note in completion ticket 16 now has a measured value on servers that support it.
+
+Verification: Swift Testing in `ContextWindowServiceTests` (limit and trigger, missing `measured`, stale `throughSeq`, reload after compaction, revert, unsupported server) plus the full suite via `./scripts/test-ios.sh`. No screenshots or live-server run.

@@ -407,12 +407,14 @@ private struct SessionChatDestinationView: View {
     @Bindable var chatClient: ChatClient
     let session: OCSession
 
-    @State private var isReady = false
+    private enum Phase { case loading, preview, ready }
+    @State private var phase = Phase.loading
 
     var body: some View {
         Group {
-            if isReady {
-                ChatView(chatClient: chatClient, initialSession: session)
+            if phase != .loading {
+                ChatView(chatClient: chatClient, initialSession: session, isOpening: phase == .preview)
+                    .disabled(phase == .preview)
                     .id(session.id)
             } else {
                 ProgressView()
@@ -422,15 +424,20 @@ private struct SessionChatDestinationView: View {
         }
         .background(Color.appBackground)
         .toolbar(.visible, for: .navigationBar)
+        .onChange(of: chatClient.hasOpeningPreview) { _, available in
+            if available, phase == .loading, chatClient.currentSession?.id == session.id {
+                phase = .preview
+            }
+        }
         .task(id: session.id) {
-            isReady = false
+            phase = .loading
             if chatClient.currentSession?.id != session.id {
                 await chatClient.loadSession(session)
             } else {
                 await chatClient.restoreProjectContext(for: session)
             }
             guard !Task.isCancelled, chatClient.currentSession?.id == session.id else { return }
-            isReady = true
+            phase = .ready
         }
     }
 }

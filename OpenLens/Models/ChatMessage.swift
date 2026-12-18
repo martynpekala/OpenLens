@@ -482,6 +482,7 @@ final class ChatMessage: Identifiable {
 
     var content: String {
         didSet {
+            sourceFingerprint = nil
             if isStreaming {
                 if !appliesStreamingContentUpdate {
                     materializedContentHasVisibleText = nil
@@ -495,6 +496,7 @@ final class ChatMessage: Identifiable {
     }
     var parts: [OCPart] {
         didSet {
+            sourceFingerprint = nil
             guard !appliesIncrementalPartUpdate else { return }
 
             if !appliesPartRetentionLimits {
@@ -524,6 +526,7 @@ final class ChatMessage: Identifiable {
     }
     var isStreaming: Bool {
         didSet {
+            sourceFingerprint = nil
             if isStreaming {
                 appliesPartRetentionLimits = true
                 _ = discardPermanentlyNonRenderableStreamingPartsIfNeeded()
@@ -544,13 +547,13 @@ final class ChatMessage: Identifiable {
         }
     }
     let createdAt: Date
-    var cost: Double?
-    var tokens: OCTokenUsage?
+    var cost: Double? { didSet { sourceFingerprint = nil } }
+    var tokens: OCTokenUsage? { didSet { sourceFingerprint = nil } }
 
-    var modelID: String?
-    var providerID: String?
-    var finish: String?
-    private(set) var parentUserMessageID: String?
+    var modelID: String? { didSet { sourceFingerprint = nil } }
+    var providerID: String? { didSet { sourceFingerprint = nil } }
+    var finish: String? { didSet { sourceFingerprint = nil } }
+    private(set) var parentUserMessageID: String? { didSet { sourceFingerprint = nil } }
     private(set) var turnFileChanges: [TurnFileChangeSummary]
 
     let streamingTextProjection: StreamingTextProjection
@@ -558,6 +561,9 @@ final class ChatMessage: Identifiable {
     /// terminal local text part. Keeping its ID separately lets it survive an
     /// optimistic message-ID remap without confusing it with server parts.
     @ObservationIgnored private var fallbackTextPartID: String?
+    /// Digest of the server snapshot this message was built from, set only by
+    /// history loads. A later load with the same digest can keep this object.
+    @ObservationIgnored var sourceFingerprint: Data?
     private(set) var hasRenderableTextPart = false
     private(set) var assistantSegments: [AssistantSegment] = [] {
         didSet { rebuildAssistantSegmentIndex() }
@@ -1454,6 +1460,7 @@ final class ChatMessage: Identifiable {
     /// Later tool progress rebuilds the same projection with this evidence.
     func reconcileSubagentResults(_ results: [String: SubagentResultState]) {
         guard role == .assistant else { return }
+        if results.isEmpty, subagentResultsByChildID.isEmpty { return }
         // Fresh history already derived every message. Only a matching child
         // outcome may invalidate that projection; unrelated results are cheap.
         var relevant: [String: SubagentResultState] = [:]
@@ -2360,6 +2367,30 @@ struct ChatTimelineItem: Identifiable {
         self.id = id
         self.content = content
         self.animatesSubagentStatus = animatesSubagentStatus
+    }
+}
+
+/// Two items are equal when the row they produce would be identical: same
+/// message and projection objects, same segment, same context record. Row
+/// views observe their message, so changes inside a message do not need the
+/// item to differ. Lets the chat skip re-assigning an unchanged timeline.
+extension ChatTimelineItem: Equatable {
+    static func == (lhs: ChatTimelineItem, rhs: ChatTimelineItem) -> Bool {
+        guard lhs.id == rhs.id, lhs.animatesSubagentStatus == rhs.animatesSubagentStatus else { return false }
+        switch (lhs.content, rhs.content) {
+        case (.context(let l), .context(let r)):
+            return l == r
+        case (.message(let l), .message(let r)):
+            return l === r
+        case (.assistantSegment(let lm, let ls), .assistantSegment(let rm, let rs)):
+            return lm === rm && ls.id == rs.id
+        case (.streamingAssistantText(let lm, let lp), .streamingAssistantText(let rm, let rp)):
+            return lm === rm && lp === rp
+        case (.turnFileChanges(let l), .turnFileChanges(let r)):
+            return l === r
+        default:
+            return false
+        }
     }
 }
 
