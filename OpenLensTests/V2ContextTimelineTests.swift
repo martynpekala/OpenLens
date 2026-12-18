@@ -181,6 +181,53 @@ struct V2ContextTimelineTests {
         #expect(entry.details == "You've used today's free messages. They reset at 12:00 AM.\n\nHTTP status: 429\n\nResponse:\n{\"error\":\"rate_limited\"}")
     }
 
+    @Test(arguments: [true, false])
+    func openingPreviewDoesNotCommitPartialHistory(unload: Bool) async throws {
+        let transport = ContextTimelineTransport()
+        let chat = try await makeChat(transport)
+        await transport.setPages(
+            first: #"{"data":[{"id":"new","type":"user","text":"Newest"}],"cursor":{"next":"older"}}"#,
+            second: #"{"data":[{"id":"old","type":"user","text":"Oldest"}],"cursor":{"next":null}}"#
+        )
+        await transport.holdContinuation()
+        let load = Task { await chat.loadMessages(previewNewestPage: true) }
+        try await waitUntil { !chat.timelineItems(showsThinking: true).isEmpty }
+        #expect(chat.timelineItems(showsThinking: true).map(\.id) == ["message-new"])
+        #expect(chat.messages.isEmpty)
+        #expect(chat.transcriptEntryOrder.isEmpty)
+        if unload { chat.unloadSession(ifMatching: "ses_1") }
+        await transport.releaseHistory()
+        #expect(await load.value == !unload)
+        #expect(chat.messages.map(\.id) == (unload ? [] : ["old", "new"]))
+        #expect(chat.timelineItems(showsThinking: true).map(\.id) == (unload ? [] : ["message-old", "message-new"]))
+    }
+
+    @Test func failedTurnDiffCanRetryOnAnUnchangedHistoryRefresh() async throws {
+        let path = "/session/ses_1/diff"
+        let transport = OpenCodeContractTransport(routes: [
+            "/api/info": .init(statusCode: 404, body: Data()),
+            "/global/health": .init(statusCode: 200, body: OpenCodeContractFixtures.v1HealthResponse),
+            "/session/ses_1/message": .init(statusCode: 200, body: Data(
+                #"[{"info":{"id":"a","sessionID":"ses_1","role":"assistant","parentID":"u"},"parts":[]}]"#.utf8
+            )),
+            "/session/status": .init(statusCode: 200, body: Data("{}".utf8)),
+            "/session/ses_1/todo": .init(statusCode: 200, body: Data("[]".utf8)),
+            path: .init(statusCode: 404, body: Data())
+        ])
+        let chat = try await makeChat(transport)
+        #expect(await chat.loadMessages())
+        let message = try #require(chat.messages.first)
+        for _ in 0..<100 {
+            let count = await transport.recordedPaths().filter { $0 == path }.count
+            if count >= 3 { break }
+            if count == 2 { _ = await chat.loadMessages() }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        #expect(chat.messages.first === message)
+        #expect(await transport.recordedPaths().filter { $0 == path }.count >= 3)
+        chat.unloadSession(ifMatching: "ses_1")
+    }
+
     @Test func anUnloadedSessionCannotInstallADelayedContextSnapshot() async throws {
         let transport = ContextTimelineTransport()
         let chat = try await makeChat(transport)
@@ -280,7 +327,7 @@ struct V2ContextTimelineTests {
         #expect(chat.timelineItems(showsThinking: false).isEmpty)
     }
 
-    private func makeChat(_ transport: ContextTimelineTransport) async throws -> ChatClient {
+    private func makeChat(_ transport: any OpenCodeTransport) async throws -> ChatClient {
         let api = OpenCodeClient(baseURL: URL(string: "https://example.com")!, transport: transport)
         let connection = ConnectionManager(testClient: api, capabilities: try await api.probeCapabilities())
         let chat = ChatClient(
@@ -325,8 +372,10 @@ private actor ContextTimelineTransport: OpenCodeTransport {
     private var holdsHistory = false
     private var historyWaiter: CheckedContinuation<Void, Never>?
     var hasHeldHistory: Bool { historyWaiter != nil }
+    private var holdsContinuation = false
+    func holdContinuation() { holdsContinuation = true }
     func holdHistory() { holdsHistory = true }
-    func releaseHistory() { holdsHistory = false; historyWaiter?.resume(); historyWaiter = nil }
+    func releaseHistory() { holdsContinuation = false; holdsHistory = false; historyWaiter?.resume(); historyWaiter = nil }
     func setHistory(_ value: String) { page = value }
     func setActive(_ value: Bool) { active = value }
     func setPages(first: String, second: String) { page = first; continuationPage = second }
@@ -341,6 +390,7 @@ private actor ContextTimelineTransport: OpenCodeTransport {
         case "/api/session/ses_1/message":
             if holdsHistory { await withCheckedContinuation { historyWaiter = $0 } }
             let cursor = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "cursor" }?.value
+            if holdsContinuation, cursor != nil { await withCheckedContinuation { historyWaiter = $0 } }
             body = cursor == nil ? page : (continuationPage ?? page)
         case "/api/session/ses_1": body = #"{"data":{"id":"ses_1","title":"Context","time":{"created":0,"updated":0}}}"#
         case "/api/session/active": body = active ? #"{"data":{"ses_1":{"type":"busy"}}}"# : #"{"data":{}}"#

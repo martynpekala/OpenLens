@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 
 /// Pure service for message fetch and domain model conversion.
@@ -46,6 +47,21 @@ final class MessagesService {
         guard let client = connection.client else { throw OpenCodeError.notConnected }
         let entries = try await client.listTranscript(sessionID: sessionID)
         return Self.transcript(from: entries)
+    }
+
+    /// Fetch the transcript and do every part of conversion that does not need
+    /// the main actor (text joining, model resolution, change fingerprints) off
+    /// it. The caller builds or reuses `ChatMessage` objects from the result.
+    func loadPreparedTranscript(
+        sessionID: String,
+        preview: (@MainActor @Sendable ([OCTranscriptEntry]) -> Void)? = nil
+    ) async throws -> PreparedTranscript {
+        guard let client = connection.client else { throw OpenCodeError.notConnected }
+        let entries = try await client.listTranscript(sessionID: sessionID, preview: preview)
+        try Task.checkCancellation()
+        return await Task.detached(priority: .userInitiated) {
+            PreparedTranscript(entries: entries)
+        }.value
     }
 
     /// Share domain conversion across both reads and fixture presentation.
@@ -235,25 +251,71 @@ final class MessagesService {
     }
 
     static func convert(_ msg: OCMessageWithParts) -> ChatMessage {
-        let textContent = msg.parts
-            .compactMap(\.renderableText)
-            .joined()
+        makeChatMessage(from: PreparedTranscript.PreparedMessage(msg))
+    }
 
-        let resolvedModelID = msg.info.modelID?.nilIfBlank ?? msg.info.model?.modelID
-        let resolvedProviderID = msg.info.providerID?.nilIfBlank ?? msg.info.model?.providerID
-
-        return ChatMessage(
+    static func makeChatMessage(from prepared: PreparedTranscript.PreparedMessage) -> ChatMessage {
+        let msg = prepared.source
+        let message = ChatMessage(
             id: msg.info.id,
             role: msg.info.role,
-            content: textContent,
+            content: prepared.content,
             parts: msg.parts,
             isStreaming: false,
             cost: msg.info.cost,
             tokens: msg.info.tokens,
-            modelID: resolvedModelID,
-            providerID: resolvedProviderID,
+            modelID: prepared.modelID,
+            providerID: prepared.providerID,
             finish: msg.info.finish,
             parentUserMessageID: msg.info.parentID
         )
+        message.sourceFingerprint = prepared.fingerprint
+        return message
+    }
+}
+
+/// The main-actor-free half of converting a server transcript. Everything here
+/// is `Sendable` so it can be computed on a background task.
+nonisolated struct PreparedTranscript: Sendable {
+    struct PreparedMessage: Sendable {
+        let source: OCMessageWithParts
+        let content: String
+        let modelID: String?
+        let providerID: String?
+        /// Digest of the server snapshot. Equal digests mean the converted
+        /// `ChatMessage` would be identical, so an existing one can be reused.
+        /// `nil` when the snapshot could not be encoded, which disables reuse.
+        let fingerprint: Data?
+
+        init(_ message: OCMessageWithParts, fingerprinted: Bool = false) {
+            source = message
+            content = message.parts.compactMap(\.renderableText).joined()
+            modelID = message.info.modelID?.nilIfBlank ?? message.info.model?.modelID
+            providerID = message.info.providerID?.nilIfBlank ?? message.info.model?.providerID
+            fingerprint = fingerprinted ? Self.fingerprint(of: message) : nil
+        }
+
+        static func fingerprint(of message: OCMessageWithParts) -> Data? {
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.sortedKeys]
+            guard let data = try? encoder.encode(message) else { return nil }
+            return Data(SHA256.hash(data: data))
+        }
+    }
+
+    let messages: [PreparedMessage]
+    let contextEntries: [SessionContextEntry]
+    let entryOrder: [String]
+
+    init(entries: [OCTranscriptEntry]) {
+        messages = entries.compactMap {
+            guard case .message(let message) = $0 else { return nil }
+            return PreparedMessage(message, fingerprinted: true)
+        }
+        contextEntries = entries.compactMap {
+            guard case .context(let context) = $0 else { return nil }
+            return context
+        }
+        entryOrder = entries.map(\.id)
     }
 }
