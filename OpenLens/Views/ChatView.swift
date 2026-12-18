@@ -175,7 +175,7 @@ struct ChatView: View {
         .onAppear {
             isOnScreen = true
             displayedResponseState = chatClient.responseState
-            if ScreenshotFixtures.opensActiveContext { showContextStatus = true }
+            if ScreenshotFixtures.opensActiveContext || ScreenshotFixtures.opensContextStatus { showContextStatus = true }
         }
         .onDisappear {
             isOnScreen = false
@@ -2729,6 +2729,18 @@ private struct ChatContextStatusSheet: View {
                         .foregroundStyle(secondaryTextColor)
                         .lineLimit(2)
                 }
+            }
+
+            if let compactionCount = summary.compactionCount {
+                HStack(spacing: 8) {
+                    Image(systemName: "archivebox")
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(secondaryTextColor)
+                    Text(compactionCount == 0 ? "Not compacted yet" : compactionCount == 1 ? "Compacted once" : "Compacted \(compactionCount) times")
+                        .font(isRetroChat ? RetroChatStyle.smallFont : .system(size: 13, weight: .medium, design: .rounded))
+                        .foregroundStyle(secondaryTextColor)
+                }
+                .accessibilityElement(children: .combine)
             }
         }
     }

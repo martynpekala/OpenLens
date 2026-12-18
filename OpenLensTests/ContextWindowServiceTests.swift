@@ -22,6 +22,37 @@ struct ContextWindowServiceTests {
         #expect(service.window(for: "ses_1")?.measured == nil)
     }
 
+    @Test func missingCompactionCountIsNotZero() async throws {
+        let transport = ContextTransport(bodies: [
+            #"{"data":{"sessionID":"ses_1","throughSeq":1,"window":{"measured":10,"limit":100}}}"#,
+            #"{"data":{"sessionID":"ses_1","throughSeq":2,"compactionCount":0,"window":{"measured":10,"limit":100}}}"#,
+        ])
+        let (service, client) = try await make(transport)
+        await service.refresh(sessionID: "ses_1", client: client)
+        #expect(service.window(for: "ses_1")?.compactionCount == nil)
+        await service.refresh(sessionID: "ses_1", client: client)
+        #expect(service.window(for: "ses_1")?.compactionCount == 0)
+    }
+
+    @Test func fullPartialAndUnavailableResponses() async throws {
+        let transport = ContextTransport(bodies: [
+            ContextTransport.usage(seq: 1, measured: 50, limit: 100, trigger: 90, compactions: 2),
+            #"{"data":{"sessionID":"ses_1","throughSeq":2}}"#,
+        ])
+        let (service, client) = try await make(transport)
+        await service.refresh(sessionID: "ses_1", client: client)
+        let full = try #require(service.window(for: "ses_1"))
+        #expect(full.measured == 50 && full.compactionCount == 2)
+        await service.refresh(sessionID: "ses_1", client: client)
+        let partial = try #require(service.window(for: "ses_1"))
+        #expect(partial.measured == nil && partial.limit == nil && partial.compactionCount == nil)
+
+        let none = ContextTransport(bodies: [], status: 404)
+        let (other, otherClient) = try await make(none)
+        await other.refresh(sessionID: "ses_1", client: otherClient)
+        #expect(other.window(for: "ses_1") == nil)
+    }
+
     @Test func staleThroughSeqDoesNotReplaceANewerResponse() async throws {
         let transport = ContextTransport(bodies: [
             ContextTransport.usage(seq: 9, measured: 90, limit: 1000, trigger: 850),

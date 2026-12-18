@@ -368,6 +368,8 @@ final class ChatClient: SSEEventHandlerDelegate {
         /// True when used and limit come from the server's own measurement,
         /// not the model catalog's context size.
         var isServerMeasured: Bool = false
+        /// Times the server compacted this session. Nil when the server did not report it.
+        var compactionCount: Int? = nil
     }
 
     /// A flat list of selectable models from connected providers.
@@ -1104,7 +1106,8 @@ final class ChatClient: SSEEventHandlerDelegate {
                 modelLabel: source?.modelDisplayName,
                 isApproximate: false,
                 compactionTriggerTokens: window.compactionTrigger,
-                isServerMeasured: true
+                isServerMeasured: true,
+                compactionCount: window.compactionCount
             )
         }
         // Like the V2 TUI, use the latest request after compaction, never session totals.
@@ -1123,7 +1126,8 @@ final class ChatClient: SSEEventHandlerDelegate {
             limitTokens: limitTokens,
             usagePercent: usagePercent,
             modelLabel: sourceMessage.modelDisplayName,
-            isApproximate: showsActiveContext
+            isApproximate: showsActiveContext,
+            compactionCount: ScreenshotFixtures.opensContextStatus ? 2 : nil
         )
     }
 
