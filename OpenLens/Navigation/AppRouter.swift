@@ -13,6 +13,7 @@ final class AppRouter {
     let workspaceFiles = WorkspaceFileTree()
     let serverHealth = ServerHealthService()
     let usageStats = UsageStatsService()
+    let visits = SessionVisitStore()
     /// The group selected in wide Settings. Setting it opens that group directly.
     var settingsCategory: SettingsCategory = .preferences
 
