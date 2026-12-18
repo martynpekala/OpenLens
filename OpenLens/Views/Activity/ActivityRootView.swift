@@ -175,21 +175,36 @@ struct ActivityRootView: View {
                 .foregroundStyle(Color.appWarning)
             }
         }
-        Section {
-            ForEach(jobs) { job in
-                let summary = ActivityJobSummary(job: job, owner: owners[job.sessionID])
-                Button {
-                    selectedJobID = job.id
-                    selectedJobSnapshot = job
-                } label: {
-                    ActivityJobRow(summary: summary)
+        let tree = ActivityJobTree.build(jobs: jobs, parents: backgroundJobs.sessionParents)
+        ForEach(tree.groups) { group in
+            Section {
+                ForEach(group.nodes) { node in
+                    ActivityNodeView(
+                        node: node,
+                        owners: owners,
+                        selectedJobID: selectedJobID,
+                        highlightsSelection: usesSplitLayout,
+                        onSelect: { job in
+                            selectedJobID = job.id
+                            selectedJobSnapshot = job
+                        }
+                    )
                 }
-                .tint(.primary)
-                .listRowBackground(usesSplitLayout && selectedJobID == job.id ? Color.appTertiary : nil)
-                .accessibilityAddTraits(selectedJobID == job.id ? .isSelected : [])
+            } header: {
+                groupHeader(group)
             }
-        } header: {
-            Text("Running")
+        }
+    }
+
+    private func groupHeader(_ group: ActivityJobTree.Group) -> some View {
+        let root = owners[group.rootSessionID]
+        let title = root?.title.nilIfBlank ?? "Running"
+        let project = root.flatMap(ActivityJobSummary.projectName(for:))
+        return HStack {
+            Text([project, title].compactMap { $0 }.joined(separator: " · "))
+                .lineLimit(1)
+            Spacer()
+            Text(group.jobCount == 1 ? "1 job" : "\(group.jobCount) jobs")
         }
     }
 
@@ -201,6 +216,7 @@ struct ActivityRootView: View {
                 owner: owners[job.sessionID],
                 isStillRunning: backgroundJobs.runningJobs.jobs.contains { $0.id == job.id },
                 openSession: { Task { await open(sessionID: job.sessionID) } },
+                openChildSession: job.childSessionID.map { child in { Task { await open(sessionID: child) } } },
                 setsNavigationTitle: !usesSplitLayout
             )
         } else {
@@ -224,12 +240,22 @@ struct ActivityRootView: View {
         await backgroundJobs.refreshRunningSessions()
     }
 
-    /// Only the session records are read (one per owner), never their conversations.
+    /// Only the session records are read (each job's session and its ancestors), never their conversations.
     private func loadOwners() async {
-        let ids = Set(backgroundJobs.runningJobs.jobs.map(\.sessionID)).subtracting(owners.keys)
-        for id in ids {
-            if let session = try? await sessionsService.getSession(id: id) {
+        for job in backgroundJobs.runningJobs.jobs {
+            var next: String? = job.sessionID
+            var depth = 0
+            while let id = next, depth < 8 {
+                depth += 1
+                if let known = owners[id] {
+                    next = known.parentID?.nilIfBlank
+                    if let parent = next, owners[parent] != nil { break }
+                    continue
+                }
+                guard let session = try? await sessionsService.getSession(id: id) else { break }
                 owners[id] = session
+                backgroundJobs.registerParent(sessionID: id, parentID: session.parentID)
+                next = session.parentID?.nilIfBlank
             }
         }
     }
@@ -295,6 +321,8 @@ struct ActivityJobDetailView: View {
     /// False once the job has left the server's running list.
     let isStillRunning: Bool
     let openSession: () -> Void
+    /// Opens the conversation of the subagent that runs this job.
+    var openChildSession: (() -> Void)?
     /// Pushed on its own (narrow). In a split layout the screen keeps the Activity title.
     var setsNavigationTitle = false
 
@@ -325,6 +353,11 @@ struct ActivityJobDetailView: View {
             Section {
                 Button(action: openSession) {
                     Label("Open Session", systemImage: "arrow.up.right.circle")
+                }
+                if let openChildSession {
+                    Button(action: openChildSession) {
+                        Label(AppText.openChildSession, systemImage: "person.2")
+                    }
                 }
                 if isStillRunning && job.isRunning {
                     stopControl
@@ -396,5 +429,44 @@ private struct OptionalJobTitle: ViewModifier {
         } else {
             content
         }
+    }
+}
+
+/// A job row; a subagent's own jobs nest under it and can be collapsed.
+private struct ActivityNodeView: View {
+    let node: ActivityJobTree.Node
+    let owners: [String: OCSession]
+    let selectedJobID: String?
+    let highlightsSelection: Bool
+    let onSelect: (OCV2Job) -> Void
+
+    @State private var isExpanded = true
+
+    var body: some View {
+        if node.children.isEmpty {
+            row
+        } else {
+            DisclosureGroup(isExpanded: $isExpanded) {
+                ForEach(node.children) { child in
+                    ActivityNodeView(
+                        node: child, owners: owners, selectedJobID: selectedJobID,
+                        highlightsSelection: highlightsSelection, onSelect: onSelect
+                    )
+                }
+            } label: {
+                row
+            }
+        }
+    }
+
+    private var row: some View {
+        Button {
+            onSelect(node.job)
+        } label: {
+            ActivityJobRow(summary: ActivityJobSummary(job: node.job, owner: owners[node.job.sessionID]))
+        }
+        .tint(.primary)
+        .listRowBackground(highlightsSelection && selectedJobID == node.job.id ? Color.appTertiary : nil)
+        .accessibilityAddTraits(selectedJobID == node.job.id ? .isSelected : [])
     }
 }

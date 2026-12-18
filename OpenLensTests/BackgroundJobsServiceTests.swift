@@ -435,3 +435,63 @@ struct ActivityStopTests {
         #expect(jobs.cancelOutcome(for: "job_2") == nil)
     }
 }
+
+struct ActivityJobTreeTests {
+    private func job(_ id: String, session: String, child: String? = nil) -> OCV2Job {
+        let childField = child.map { #","childSessionID":"\#($0)","agent":"explore","description":"d""# } ?? ""
+        let kind = child == nil ? "shell" : "subagent"
+        let json = #"{"kind":"\#(kind)","id":"\#(id)","sessionID":"\#(session)","status":"running","time":{"started":1}\#(childField),"command":"c"}"#
+        return try! JSONDecoder().decode(OCV2Job.self, from: Data(json.utf8))
+    }
+
+    @Test func subagentJobsNestAndCountOnce() {
+        let jobs = [job("sub", session: "main", child: "kid"), job("sh", session: "kid")]
+        let tree = ActivityJobTree.build(jobs: jobs, parents: ["kid": "main"])
+        #expect(tree.groups.count == 1)
+        #expect(tree.groups[0].rootSessionID == "main")
+        #expect(tree.groups[0].nodes.map(\.id) == ["sub"])
+        #expect(tree.groups[0].nodes[0].children.map(\.id) == ["sh"])
+        #expect(tree.jobCount == 2)
+    }
+
+    @Test func childOnlyWorkStillGroupsUnderTheMainSession() {
+        let tree = ActivityJobTree.build(jobs: [job("sh", session: "kid")], parents: ["kid": "main"])
+        #expect(tree.groups.map(\.rootSessionID) == ["main"])
+    }
+
+    @Test func unknownParentKeepsTheJobVisible() {
+        let tree = ActivityJobTree.build(jobs: [job("sh", session: "orphan")], parents: [:])
+        #expect(tree.groups.map(\.rootSessionID) == ["orphan"])
+        #expect(tree.jobCount == 1)
+    }
+
+    @Test func loopedSessionLinksDoNotHideOrHangJobs() {
+        let tree = ActivityJobTree.build(
+            jobs: [job("a", session: "x"), job("b", session: "y")],
+            parents: ["x": "y", "y": "x"]
+        )
+        #expect(tree.jobCount == 2)
+    }
+
+    @Test func loopedSubagentJobsStayTopLevel() {
+        let jobs = [job("a", session: "s1", child: "s2"), job("b", session: "s2", child: "s1")]
+        let tree = ActivityJobTree.build(jobs: jobs, parents: [:])
+        #expect(tree.jobCount == 2)
+    }
+
+    @Test func duplicateJobIDsAreCountedOnce() {
+        let tree = ActivityJobTree.build(jobs: [job("a", session: "s"), job("a", session: "s")], parents: [:])
+        #expect(tree.jobCount == 1)
+    }
+
+    @Test func ancestorsOfAWorkingSessionCountAsWorking() async throws {
+        let transport = JobsTransport()
+        await transport.setJobs([JobFixture.shell(id: "j", status: "running", sessionID: "kid")])
+        let api = OpenCodeClient(baseURL: URL(string: "https://example.com")!, transport: transport)
+        let connection = await ConnectionManager(testClient: api, capabilities: try await api.probeCapabilities())
+        let jobs = await BackgroundJobsService(connection: connection)
+        await jobs.refreshRunningSessions()
+        await jobs.registerParent(sessionID: "kid", parentID: "main")
+        #expect(await jobs.sessionIDsWithRunningJobs == ["kid", "main"])
+    }
+}
