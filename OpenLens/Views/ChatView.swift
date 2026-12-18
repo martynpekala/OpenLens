@@ -2824,6 +2824,7 @@ private struct ChatMessagesListView: View {
     @State private var followLatest = true
     @State private var scrollInteraction = ChatScrollInteraction.idle
     @State private var scrollState = ChatScrollState.initial
+    @State private var repinGuard = ChatRepinGuard()
     @State private var pendingForcedScroll = false
     @State private var paginationRestoreAnchorID: String?
     @State private var timelineItems: [ChatTimelineItem] = []
@@ -2903,13 +2904,16 @@ private struct ChatMessagesListView: View {
                     )
                 } action: { _, state in
                     scrollState = state
+                    if state.isAtBottom {
+                        repinGuard.noteReachedBottom()
+                    }
                     if ChatScrollPolicy.shouldRepinToBottom(
                         isLoading: chatClient.isLoading,
                         followLatest: followLatest,
                         interaction: scrollInteraction,
                         isAtBottom: state.isAtBottom,
                         hasPendingRestoration: paginationRestoreAnchorID != nil
-                    ) {
+                    ), repinGuard.allowRepin(contentHeight: state.contentHeight) {
                         scrollToBottom(using: proxy, animated: false, now: Date())
                     }
                 }
@@ -2964,6 +2968,7 @@ private struct ChatMessagesListView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .onAppear(perform: rebuildTimeline)
         .onChange(of: chatClient.timelineVersion) { _, _ in
+            repinGuard.reset()
             rebuildTimeline()
         }
         .onChange(of: showThinking) { _, _ in
@@ -3042,6 +3047,7 @@ private struct ChatMessagesListView: View {
     ) {
         if forceFollowLatest {
             followLatest = true
+            repinGuard.reset()
         }
 
         lastAutoScrollDate = now
@@ -3093,6 +3099,7 @@ private struct ChatMessagesListView: View {
         )
 
         if interaction.isUserControlled {
+            repinGuard.reset()
             // User intent wins immediately, before the drag has moved far
             // enough for geometry thresholds to change.
             return
@@ -3409,6 +3416,7 @@ struct ChatScrollState: Equatable {
     var bottomOverscroll: CGFloat
     var isAtBottom: Bool
     var isPastVisibilityThreshold: Bool
+    var contentHeight: CGFloat = 0
 
     static let initial = ChatScrollState(
         bottomDistance: .infinity,
@@ -3429,6 +3437,40 @@ enum ChatScrollInteraction: Equatable {
 
     var allowsProgrammaticScroll: Bool {
         self == .idle
+    }
+}
+
+/// Bounds the geometry-driven "stay pinned to the bottom" correction.
+///
+/// A repin scrolls, the lazy stack re-measures rows, the content height shifts,
+/// and the geometry callback asks for another repin. On tall rows this can
+/// repeat without end. The guard allows one repin per distinct content height
+/// and caps consecutive repins as a backstop. Callers `reset()` it on user
+/// scroll, new content, or an explicit jump to latest, and call
+/// `noteReachedBottom()` once the view settles at the bottom.
+struct ChatRepinGuard: Equatable {
+    static let maxConsecutiveRepins = 5
+
+    private var repinnedHeights: Set<Int> = []
+    private(set) var consecutiveRepins = 0
+
+    mutating func allowRepin(contentHeight: CGFloat) -> Bool {
+        guard consecutiveRepins < Self.maxConsecutiveRepins else { return false }
+        // Half-point buckets absorb sub-pixel jitter between layout passes.
+        guard repinnedHeights.insert(Int((contentHeight * 2).rounded())).inserted else {
+            return false
+        }
+        consecutiveRepins += 1
+        return true
+    }
+
+    mutating func noteReachedBottom() {
+        consecutiveRepins = 0
+    }
+
+    mutating func reset() {
+        repinnedHeights.removeAll()
+        consecutiveRepins = 0
     }
 }
 
@@ -3475,7 +3517,8 @@ enum ChatScrollPolicy {
                 bottomOverscroll: metrics.overscroll,
                 tolerance: settledBottomTolerance
             ),
-            isPastVisibilityThreshold: metrics.distance > visibilityThreshold
+            isPastVisibilityThreshold: metrics.distance > visibilityThreshold,
+            contentHeight: contentHeight
         )
     }
 
