@@ -69,6 +69,20 @@ enum ScreenshotFixtures {
         }
     }
 
+    static var showsReviewChatPreview: Bool {
+        isEnabled && ProcessInfo.processInfo.arguments.contains("SCREENSHOT_REVIEW_CHAT_PREVIEW")
+    }
+
+    static var reviewChatPreview: [ReviewChatPreview.PreviewMessage]? {
+        guard showsReviewChatPreview else { return nil }
+        return [
+            .init(id: "p1", isUser: true, text: "Split the file path into a name and a folder in the Review list."),
+            .init(id: "p2", isUser: false, text: "Done. The row now shows the file name first and the folder underneath, with the +/- balance next to the name. I also updated the detail header."),
+            .init(id: "p3", isUser: true, text: "Can you make the folder line wrap in the detail header?"),
+            .init(id: "p4", isUser: false, text: "Yes. The header no longer truncates the folder, and the list keeps one line so rows stay compact."),
+        ]
+    }
+
     static var opensContextStatus: Bool {
         isEnabled && ProcessInfo.processInfo.arguments.contains("SCREENSHOT_CONTEXT_STATUS")
     }
