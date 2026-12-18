@@ -6,6 +6,7 @@ enum AppPreferenceKeys {
     static let chatTextScale = "chatTextScale"
     static let hapticsEnabled = "hapticsEnabled"
     static let liveActivitiesEnabled = "liveActivitiesEnabled"
+    static let summaryLiveActivityEnabled = "summaryLiveActivityEnabled"
     static let quickModelAssignments = "quickModelAssignments"
     static let showThinking = "showThinking"
 }
@@ -13,6 +14,11 @@ enum AppPreferenceKeys {
 enum AppPreferences {
     static var hapticsEnabled: Bool {
         UserDefaults.standard.object(forKey: AppPreferenceKeys.hapticsEnabled) as? Bool ?? true
+    }
+
+    /// Off unless the user turns it on: it shows activity counts on the Lock Screen.
+    static var summaryLiveActivityEnabled: Bool {
+        UserDefaults.standard.object(forKey: AppPreferenceKeys.summaryLiveActivityEnabled) as? Bool ?? false
     }
 
     static var liveActivitiesEnabled: Bool {

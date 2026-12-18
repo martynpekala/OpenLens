@@ -573,6 +573,10 @@ struct OpenLensApp: App {
                 }
             }
             .onOpenURL { url in
+                if OpenLensSummaryAttributes.isActivityLink(url) {
+                    router.selectedTab = .activity
+                    return
+                }
                 if let sessionID = OpenLensActivityAttributes.sessionID(from: url) {
                     openLiveActivitySession(sessionID)
                     return
