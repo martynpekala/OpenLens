@@ -79,6 +79,10 @@ struct WorkspaceRootView: View {
     @State private var commandSearch = ""
     @State private var switchingProjectID: String?
     @State private var showsFiles = false
+    @State private var wideSection: WideSection = ScreenshotFixtures.isEnabled
+        && ProcessInfo.processInfo.arguments.contains("SCREENSHOT_WORKSPACE_FILES") ? .files : .overview
+    @State private var layoutWidth: CGFloat = 0
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @State private var showsCommands = false
     @State private var activityRefreshToken = 0
     @State private var selectedDiffFile: ReviewFileChange?
@@ -96,13 +100,17 @@ struct WorkspaceRootView: View {
             if isInitialLoading {
                 ProgressView()
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if showsFileBrowser {
+                WorkspaceFileBrowserView(directory: snapshot.pathInfo?.directory?.nilIfBlank ?? snapshot.pathInfo?.worktree?.nilIfBlank)
             } else {
                 content
             }
         }
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { layoutWidth = $0 }
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             projectToolbarItem
+            sectionToolbarItem
         }
         .task(id: "\(connection.projectContextRevision):\(browserPath ?? ".")") {
             await loadWorkspace()
@@ -556,6 +564,35 @@ struct WorkspaceRootView: View {
     }
 
     // MARK: - Computed Properties
+
+    enum WideSection: String, CaseIterable, Identifiable {
+        case overview = "Overview"
+        case files = "Files"
+
+        var id: String { rawValue }
+    }
+
+    /// The file browser needs room for a tree and a file side by side.
+    private var allowsFileBrowser: Bool {
+        horizontalSizeClass == .regular && layoutWidth >= 700
+    }
+
+    private var showsFileBrowser: Bool {
+        allowsFileBrowser && wideSection == .files
+    }
+
+    @ToolbarContentBuilder
+    private var sectionToolbarItem: some ToolbarContent {
+        if allowsFileBrowser {
+            ToolbarItem(placement: .topBarTrailing) {
+                Picker("Section", selection: $wideSection) {
+                    ForEach(WideSection.allCases) { Text($0.rawValue).tag($0) }
+                }
+                .pickerStyle(.segmented)
+                .frame(width: 180)
+            }
+        }
+    }
 
     private var isInitialLoading: Bool {
         if case .loading = viewState {

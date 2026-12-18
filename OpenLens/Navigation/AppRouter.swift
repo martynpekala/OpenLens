@@ -10,6 +10,7 @@ final class AppRouter {
     var settingsPath: [RouterDestination] = []
     let reviewContinuity = ReviewContinuity()
     let reviewComments = ReviewCommentsStore()
+    let workspaceFiles = WorkspaceFileTree()
 
     var selectedChatSessionID: String? {
         guard let firstDestination = chatPath.first,
