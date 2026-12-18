@@ -26,8 +26,31 @@ final class BackgroundJobsService {
     private(set) var lists: [String: JobList] = [:]
     private(set) var cancellingJobIDs: Set<String> = []
     private(set) var cancelOutcomes: [String: CancelOutcome] = [:]
+    /// Running jobs anywhere on the server (`status=running`), with their details.
+    enum RunningJobs: Equatable {
+        case loading
+        /// The server has no jobs endpoint.
+        case unsupported
+        /// The last read failed; `lastKnown` is the previous successful read, if any.
+        case failed(String, lastKnown: [OCV2Job]?)
+        case loaded([OCV2Job])
+
+        /// The jobs to show: the latest read, or the last good one after a failure.
+        var jobs: [OCV2Job] {
+            switch self {
+            case .loaded(let jobs): jobs
+            case .failed(_, let lastKnown): lastKnown ?? []
+            case .loading, .unsupported: []
+            }
+        }
+    }
+
+    private(set) var runningJobs: RunningJobs = .loading
+
     /// Sessions that own a running job anywhere on the server.
-    private(set) var sessionIDsWithRunningJobs: Set<String> = []
+    var sessionIDsWithRunningJobs: Set<String> {
+        Set(runningJobs.jobs.filter(\.isRunning).map(\.sessionID))
+    }
 
     @ObservationIgnored private let connection: ConnectionManager
     /// The client whose server answered that it has no jobs endpoint.
@@ -95,7 +118,7 @@ final class BackgroundJobsService {
             lastClientID = id
             lists = [:]
             cancelOutcomes = [:]
-            sessionIDsWithRunningJobs = []
+            runningJobs = .loading
             clientWithoutJobs = nil
         }
         return client
@@ -104,8 +127,11 @@ final class BackgroundJobsService {
     /// Reloads which sessions own running jobs, server-wide. A server without
     /// the jobs endpoint is asked once per connection.
     func refreshRunningSessions() async {
+        #if DEBUG
+        if isShowingScreenshotJobs { return }
+        #endif
         guard let client = currentClient() else {
-            sessionIDsWithRunningJobs = []
+            runningJobs = .failed(OpenCodeError.notConnected.localizedDescription, lastKnown: nil)
             return
         }
         guard clientWithoutJobs != ObjectIdentifier(client) else { return }
@@ -113,13 +139,22 @@ final class BackgroundJobsService {
             let jobs = try await client.listJobs(status: "running")
             guard client === connection.client else { return }
             if let jobs {
-                sessionIDsWithRunningJobs = Set(jobs.filter(\.isRunning).map(\.sessionID))
+                // A refresh replaces the list; it never merges with the previous one.
+                runningJobs = .loaded(jobs.filter(\.isRunning))
             } else {
                 clientWithoutJobs = ObjectIdentifier(client)
-                sessionIDsWithRunningJobs = []
+                runningJobs = .unsupported
             }
         } catch {
-            // Keep the last known set; the next poll tries again.
+            guard client === connection.client else { return }
+            // Keep the last good read visible; the next poll tries again.
+            let lastKnown: [OCV2Job]?
+            switch runningJobs {
+            case .loaded(let jobs): lastKnown = jobs
+            case .failed(_, let previous): lastKnown = previous
+            case .loading, .unsupported: lastKnown = nil
+            }
+            runningJobs = .failed(error.localizedDescription, lastKnown: lastKnown)
         }
     }
 
@@ -189,10 +224,13 @@ final class BackgroundJobsService {
     }
 
     #if DEBUG
+    @ObservationIgnored private var isShowingScreenshotJobs = false
+
     /// Shows fixed jobs for screenshots, without a server.
     func showScreenshotJobs(_ jobs: [OCV2Job], sessionID: String) {
         lists[sessionID] = .loaded(jobs)
-        sessionIDsWithRunningJobs = Set(jobs.filter(\.isRunning).map(\.sessionID))
+        runningJobs = .loaded(jobs.filter(\.isRunning))
+        isShowingScreenshotJobs = true
     }
     #endif
 }
