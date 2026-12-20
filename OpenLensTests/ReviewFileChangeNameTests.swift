@@ -26,3 +26,24 @@ struct ReviewFileChangeNameTests {
         #expect(a.path != b.path)
     }
 }
+
+struct ReviewSplitSelectionTests {
+    private func file(_ path: String) -> ReviewFileChange {
+        ReviewFileChange(path: path, status: "M", additions: 0, deletions: 0, beforeText: nil, afterText: nil)
+    }
+
+    @Test func keepsSelectionThatStillExists() {
+        let files = [file("a.swift"), file("b.swift"), file("c.swift")]
+        #expect(ReviewRootView.resolveSplitSelection(files: files, selectedID: "b.swift")?.path == "b.swift")
+    }
+
+    @Test func staleSelectionFallsBackToFirstFile() {
+        let files = [file("a.swift"), file("b.swift")]
+        #expect(ReviewRootView.resolveSplitSelection(files: files, selectedID: "gone.swift")?.path == "a.swift")
+        #expect(ReviewRootView.resolveSplitSelection(files: files, selectedID: nil)?.path == "a.swift")
+    }
+
+    @Test func emptyScopeHasNoSelection() {
+        #expect(ReviewRootView.resolveSplitSelection(files: [], selectedID: "a.swift") == nil)
+    }
+}
