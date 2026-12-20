@@ -311,18 +311,7 @@ struct ReviewRootView: View {
     }
 
     private func fileRow(_ file: ReviewFileChange) -> some View {
-        VStack(alignment: .leading) {
-            Text(file.path)
-                .font(.footnote.monospaced())
-                .lineLimit(2)
-            HStack(spacing: 8) {
-                Text("+\(file.additions)")
-                    .foregroundStyle(.green)
-                Text("-\(file.deletions)")
-                    .foregroundStyle(.red)
-            }
-            .font(.footnote.monospaced())
-        }
+        FileChangeIdentityView(file: file)
     }
 
     private func revertSection(_ changeSet: ReviewChangeSet) -> some View {
